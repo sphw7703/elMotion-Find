@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "elmotion-find",
+  "main": "worker.js",
+  "compatibility_date": "2025-01-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  // 대시보드에서 등록한 SERVICE_KEY 등이 배포 때 지워지지 않도록 유지
+  "keep_vars": true
+}

@@ -52,3 +52,10 @@ Node 18 이상, 외부 패키지 없음. 인증키는 서버에서만 사용되�
 - 도로명 파라미터는 없어 주소 검색은 시/도·시군구로 모은 뒤 서버 응답을 도로명으로 거릅니다.
 - 공공데이터 서버가 간헐적으로 연결을 끊어 프록시에서 최대 5회 재시도 + 10분 메모리 캐시를 둡니다.
 - 검사 이력 전체·부적합 내역은 이 서비스에 없어 최종 검사 결과만 표시합니다.
+
+## Cloudflare Workers 배포 (`npx wrangler deploy`)
+
+`wrangler.jsonc` + `worker.js` 가 `public/` 정적 파일과 `/api/*`, `/config.js` 를 함께 제공합니다.
+Workers Builds(GitHub 연결)의 배포 명령은 기본값 `npx wrangler deploy` 그대로 사용하고, 빌드 명령은 비워 둡니다.
+배포 후 **설정 → 변수 및 비밀**에 `SERVICE_KEY`(필수), `KAKAO_JS_KEY`(선택)를 추가하세요. (`keep_vars` 로 재배포해도 유지됩니다)
+프로젝트 이름은 `wrangler.jsonc` 의 `name`(`elmotion-find`)과 같아야 합니다.
