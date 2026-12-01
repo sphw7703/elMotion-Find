@@ -3,23 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#12134a" />
+  <meta name="theme-color" content="#090d18" />
   <title>Elmotion Find - 승강기 정보 조회</title>
-  <meta name="description" content="내 손 안에 전국을 - 가장 편리한 승강기 정보 조회" />
+  <meta name="description" content="내 손 안에 전국의 승강기 - 승강기 정보 조회" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-  <meta name="apple-mobile-web-app-title" content="Elmotion Find" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Elmotion Find" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <script>
     (function () {
       try {
         var s = JSON.parse(localStorage.getItem('elmotionfind.settings') || '{}');
-        var t = s.theme || 'dark';
+        var t = s.theme || 'system';
         var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
         if (dark) document.documentElement.classList.add('dark');
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', dark ? '#090d18' : '#eef1f8');
       } catch (e) {}
     })();
   </script>
@@ -29,33 +31,17 @@
   <script src="/config.js"></script>
 </head>
 <body>
-  <div class="bg" aria-hidden="true">
-    <span class="stars"></span><span class="stars s2"></span><span class="moon"></span><span class="hills"></span>
-  </div>
+  <div class="bg" aria-hidden="true"></div>
 
   <div id="app">
-    <header class="topbar glass">
-      <div class="brand">
-        <div class="logo"><img src="/icon-192.png" alt="" /></div>
-        <div>
-          <h1>Elmotion Find</h1>
-          <p>내 손 안에 전국의 승강기</p>
-        </div>
-      </div>
-      <div class="top-actions">
-        <button class="icon-btn" id="btn-bell" aria-label="알림 내역"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="dot" id="bell-dot" hidden></span></button>
-        <button class="icon-btn" id="btn-profile" aria-label="프로필"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button>
-        <button class="icon-btn" id="btn-settings" aria-label="설정"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
-      </div>
-    </header>
-
     <main id="main"></main>
 
-    <nav class="tabbar glass" id="tabbar">
-      <button data-tab="num"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></svg><span>번호 검색</span></button>
-      <button data-tab="name"><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 22v-4h6v4M9 6h.01M15 6h.01M9 10h.01M15 10h.01M9 14h.01M15 14h.01"/></svg><span>건물명 검색</span></button>
-      <button data-tab="addr"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span>주소 검색</span></button>
-      <button data-tab="map"><svg viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/></svg><span>지도 검색</span></button>
+    <nav class="dock" id="dock" aria-label="주 메뉴">
+      <div class="bubble" id="bubble" aria-hidden="true"><i id="bubble-i"></i></div>
+      <button class="tab" data-page="search" aria-label="검색"></button>
+      <button class="tab" data-page="map" aria-label="지도"></button>
+      <button class="tab" data-page="saved" aria-label="보관함"></button>
+      <button class="tab" data-page="settings" aria-label="설정"></button>
     </nav>
   </div>
 

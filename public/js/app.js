@@ -39,7 +39,16 @@ const I = {
   info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>',
   elevator: '<svg viewBox="0 0 24 24"><rect x="4" y="2.5" width="16" height="19" rx="3"/><path d="M9 9.5l3-3 3 3M9 14.5l3 3 3-3"/></svg>',
   move: '<svg viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>',
+  gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="m12 7.5 1.1 2.2 2.4.35-1.75 1.7.42 2.4L12 13l-2.17 1.15.42-2.4-1.75-1.7 2.4-.35z"/></svg>',
+  mapPin: '<svg viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg>',
 };
+const DOCK = [
+  { page: 'search', label: '검색', icon: I.search },
+  { page: 'map', label: '지도', icon: I.mapPin },
+  { page: 'saved', label: '보관함', icon: I.star },
+  { page: 'settings', label: '설정', icon: I.gear },
+];
 
 /* =====================================================================
    API
@@ -90,7 +99,9 @@ async function collectList(params, { filter, onProgress, signal, maxPages = 40 }
 const emptyFilters = () => ({ mfr: [], model: [], div: [], kind: [], form: [], stts: [], result: [], yearMin: '', yearMax: '', speedMin: '', floorsMin: '', hideEsc: false, q: '' });
 const tabState = () => ({ status: 'idle', items: [], total: 0, error: '', progress: null, view: 'list', filters: emptyFilters(), shown: 20, note: '', abort: null, form: {} });
 const state = {
-  tab: 'name',
+  page: 'search', // search | map | saved | settings
+  sub: 'name', // 검색 하위 탭: num | name | addr
+  tab: 'name', // 현재 검색 모드 (지도 페이지에서는 'map')
   tabs: { num: tabState(), name: tabState(), addr: tabState(), map: tabState() },
 };
 const T = () => state.tabs[state.tab];
@@ -297,32 +308,53 @@ function openFilterSheet() {
 /* =====================================================================
    카드 렌더링
    ===================================================================== */
+function orbHtml(kind, value, unit, pct, lg = false) {
+  const has = value !== null && value !== undefined && value !== '';
+  const fill = has ? Math.max(10, Math.min(100, Math.round(pct))) : 0;
+  return `<span class="orb ${kind} ${lg ? 'lg' : ''}" style="--fill:${fill}%"><i class="liq"></i><span class="v"><b>${has ? esc(value) : '–'}</b><small>${unit}</small></span></span>`;
+}
+function floorSpan(e) {
+  const s = parseSection(e.shuttleSection);
+  return Number(e.shuttleFloorCnt) || (s ? s.high - s.low + 1 : 0) || null;
+}
+// 속도 · 하중 · 층수를 유리 구슬로 표현 (수위 = 값의 크기)
+function orbsFor(e, lg = false) {
+  const sp = speedMpm(e);
+  const kg = loadKg(e);
+  const fl = floorSpan(e);
+  return [
+    orbHtml('speed', sp === null ? null : Math.round(sp), 'm/min', ((sp || 0) / 300) * 100, lg),
+    orbHtml('load', kg === null ? null : kg, 'kg', ((kg || 0) / 2000) * 100, lg),
+    orbHtml('floor', fl, '개 층', ((fl || 0) / 40) * 100, lg),
+  ].join('');
+}
+
 function evCard(e) {
   const bm = S.isBookmarked(e.elevatorNo);
   const showBm = S.getSettings().showBookmarkMarks;
-  const specs = [
-    e.shuttleSection ? `${e.shuttleSection} 운행` : groundFloors(e) ? `${groundFloors(e)}개 층` : '',
-    fmtSpeed(e),
-    fmtLoad(e),
-    capPeople(e) ? `${capPeople(e)}인승` : '',
-  ].filter(Boolean);
-  const dates = isReplaced(e)
-    ? `교체 ${esc(e.installationDe)}<small>최초설치 ${esc(e.frstInstallationDe)}</small>`
-    : `설치 ${esc(e.installationDe || '정보없음')}`;
+  const sub = [
+    isReplaced(e) ? `교체 ${esc(e.installationDe)} · 최초설치 ${esc(e.frstInstallationDe)}` : `설치 ${esc(e.installationDe || '정보없음')}`,
+    esc(e.elvtrKindNm || e.elvtrDivNm || ''),
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return `
   <div class="ev" role="button" tabindex="0" data-open="${esc(e.elevatorNo)}">
     <div class="tags">
-      <span class="tag">${esc(unitName(e))}</span>
-      <span class="tag">${esc(fmtNo(e.elevatorNo))}</span>
+      <span class="ev-title">${esc(unitName(e))}</span>
+      <span class="badge">${esc(fmtNo(e.elevatorNo))}</span>
       ${e._top ? '<span class="tag top">최고층</span>' : ''}
       ${e._low ? '<span class="tag low">최저층</span>' : ''}
     </div>
-    <div class="mfr"><span class="${mfrClass(e.manufacturerName)}">${esc(e.manufacturerName || '제조사 미기재')}</span><span class="sep"></span><span class="model ${mfrClass(e.manufacturerName)}">${esc(e.elvtrModel || '모델명 미기재')}</span></div>
-    <div class="specs">${specs.map((s) => `<span>${esc(s)}</span>`).join('')}</div>
-    <div class="foot">
-      <div class="dates">${dates}</div>
-      <span class="kind">${esc(e.elvtrKindNm || e.elvtrDivNm || '')}</span>
-      <span class="status ${statusClass(e.elvtrStts)}">${esc(e.elvtrStts || '정보없음')}</span>
+    <div class="rec-sub">${sub}</div>
+    <div class="rec-line"></div>
+    <div class="rec-body">
+      <div class="orbs">${orbsFor(e)}</div>
+      <div class="rec-note">
+        <span class="mf ${mfrClass(e.manufacturerName)}">${esc(e.manufacturerName || '제조사 미기재')}</span>
+        <span class="md">${esc(e.elvtrModel || '모델명 미기재')}</span>
+        <span class="status ${statusClass(e.elvtrStts)}">${esc(e.elvtrStts || '정보없음')}</span>
+      </div>
     </div>
     <button class="bm-btn ${bm && showBm ? 'on' : ''}" data-bm="${esc(e.elevatorNo)}" aria-label="${bm ? '북마크 제거' : '북마크 추가'}">${I.bookmark}</button>
   </div>`;
@@ -347,23 +379,43 @@ function buildingCard(g, collapsed = false) {
    ===================================================================== */
 function noticeHtml() {
   if (S.getSettings().noticeClosed) return '';
-  return `<div class="notice glass" id="notice">
-    <span class="n-ico">${I.megaphone}</span>
-    <div><b>Elmotion Find에 오신 것을 환영합니다.</b><p>승강기 정보는 한국승강기안전공단 공공데이터(실시간)를 사용합니다. 북마크·히스토리·알림은 이 기기에만 저장됩니다.</p></div>
+  return `<div class="notice" id="notice">
+    <span class="ai-chip">✦ 안내</span>
+    <p>승강기 정보는 한국승강기안전공단 공공데이터를 실시간으로 불러와요. 북마크·기록·알림은 이 기기에만 저장돼요.</p>
     <button class="x" id="notice-x" aria-label="닫기">${I.x}</button></div>`;
 }
 
 const HERO = {
-  num: ['승강기 번호로\n<em>바로 찾아볼까요?</em>', '승강기 안 안전인증 스티커의 7자리 번호를 입력하세요.'],
-  name: ['어떤 건물의\n<em>승강기</em>를 찾고 있나요?', '건물명과 지역으로 설치된 승강기를 한눈에 모아 드려요.'],
-  addr: ['주소로\n<em>동네 승강기</em> 둘러보기', '도로명 주소를 입력하면 그 길의 모든 건물을 찾아 드려요.'],
+  num: ['승강기 번호로 찾아요', '승강장에 붙은 안전인증 스티커의 7자리 번호를 입력하세요.'],
+  name: ['어떤 승강기를 찾을까요?', '건물명과 지역으로 설치된 승강기를 한눈에 모아 드려요.'],
+  addr: ['주소로 둘러봐요', '도로명 주소를 입력하면 그 길의 모든 건물을 찾아 드려요.'],
 };
 function heroHtml(tab) {
   const h = HERO[tab];
   if (!h) return '';
   const p = S.getProfile();
-  const hi = p.nickname ? `${esc(p.nickname)}님, ` : '';
-  return `<section class="hero-title"><h2>${hi ? `<span style="font-size:16px;font-weight:700;color:var(--text-2)">${hi}안녕하세요</span>\n` : ''}${h[0]}</h2><p>${h[1]}</p></section>`;
+  const hi = p.nickname ? `<p>${esc(p.nickname)}님, 안녕하세요</p>` : '';
+  return `<section class="hero-art"><img src="/icon-512.png" alt="" />${hi}<h2>${h[0]}</h2><p>${h[1]}</p></section>`;
+}
+
+function unreadCount() {
+  return S.getNotifications().filter((n) => !n.read).length;
+}
+function roundBtn(act, icon, label, extra = '') {
+  return `<button class="round ${extra}" data-head="${act}" aria-label="${label}">${icon}</button>`;
+}
+const bellBtn = () => `<button class="round" data-head="bell" aria-label="알림 내역">${I.bell}<span class="dot" id="bell-dot" ${unreadCount() ? '' : 'hidden'}></span></button>`;
+const helpBtn = () => `<button class="round" data-head="help" aria-label="도움말"><b style="font-size:17px">?</b></button>`;
+
+function headHtml() {
+  if (state.page === 'search') {
+    const tabs = [['num', '번호 검색'], ['name', '건물명'], ['addr', '주소']];
+    return `<header class="page-head"><div class="chip-tabs">${tabs.map(([k, l]) => `<button class="ct ${state.tab === k ? 'on' : ''}" data-sub="${k}">${l}</button>`).join('')}</div><div class="head-actions">${bellBtn()}${helpBtn()}</div></header>`;
+  }
+  if (state.page === 'saved') {
+    return `<header class="page-head"><h1>보관함</h1><div class="head-actions">${bellBtn()}${roundBtn('newfolder', I.folderPlus, '새 폴더')}${roundBtn('clearbm', I.trash, '북마크 전체 삭제', 'danger')}</div></header>`;
+  }
+  return `<header class="page-head"><h1>설정</h1><div class="head-actions">${bellBtn()}${helpBtn()}</div></header>`;
 }
 
 function formHtml(tab) {
@@ -398,13 +450,44 @@ function formHtml(tab) {
   return '';
 }
 
+function updateDock() {
+  const idx = DOCK.findIndex((d) => d.page === state.page);
+  const dock = document.getElementById('dock');
+  dock.querySelectorAll('button.tab').forEach((b, i) => {
+    const d = DOCK[i];
+    b.innerHTML = `${d.icon}<span>${d.label}</span>`;
+    b.classList.toggle('on', i === idx);
+    b.setAttribute('aria-current', i === idx ? 'page' : 'false');
+  });
+  document.getElementById('bubble').style.setProperty('--i', idx);
+  document.getElementById('bubble-i').innerHTML = DOCK[idx].icon;
+}
+
 function render() {
-  document.querySelectorAll('#tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
-  if (state.tab === 'map') return renderMapTab();
-  main.innerHTML = `${heroHtml(state.tab)}${noticeHtml()}${formHtml(state.tab)}<div id="results"></div>
-    <div class="footer">© 2026 Elmotion Find · 데이터 출처: 한국승강기안전공단 공공데이터 · 정부 기관 비공식 서비스</div>`;
+  const mapMode = state.page === 'map';
+  document.getElementById('app').classList.toggle('map-mode', mapMode);
+  updateDock();
+  if (mapMode) return renderMapTab();
+  if (state.page === 'saved') return renderSaved();
+  if (state.page === 'settings') return renderSettings();
+  main.innerHTML = `${headHtml()}${heroHtml(state.tab)}${noticeHtml()}${formHtml(state.tab)}<div id="results"></div>
+    <div class="footer">© 2026 Elmotion Find<br/>데이터 출처: 한국승강기안전공단 공공데이터 · 정부 기관 비공식 서비스</div>`;
   bindForm();
   renderResults();
+}
+
+function go(page, sub) {
+  if (state.page === 'search') readForm();
+  if (sub) state.sub = sub;
+  state.page = page;
+  state.tab = page === 'map' ? 'map' : state.sub;
+  mapTab.map = null;
+  resultMap = null;
+  try {
+    history.replaceState(null, '', `#${page === 'search' ? state.sub : page}`);
+  } catch {}
+  render();
+  window.scrollTo({ top: 0 });
 }
 
 function bindForm() {
@@ -426,6 +509,7 @@ function bindForm() {
 
 function readForm() {
   const v = (id) => document.getElementById(id)?.value.trim() || '';
+  if (state.page !== 'search') return;
   const t = T();
   if (state.tab === 'num') t.form = { no: v('in-no') };
   if (state.tab === 'name') t.form = { sido: v('in-sido'), road: v('in-road'), name: v('in-name') };
@@ -544,7 +628,7 @@ function renderResults() {
   }
   if (t.view === 'map') {
     html += `<div class="map-wrap glass" id="res-map-wrap"><div class="map-canvas" id="res-map"></div><div class="map-status glass" id="res-map-status" hidden></div>
-      <div class="map-ctrl"><button class="glass" id="res-map-full" aria-label="전체화면">${I.expand}</button></div></div>`;
+      <div class="map-ctrl"><button id="res-map-full" aria-label="전체화면">${I.expand}</button></div></div>`;
     box.innerHTML = html;
     bindResults(box, groups);
     mountResultMap(groups);
@@ -613,8 +697,10 @@ function bindResults(box, groups) {
 
 async function loadWholeBuilding(no, { switchTab = false } = {}) {
   if (switchTab) {
-    state.tab = 'num';
     state.tabs.num.form = { no: fmtNo(no) };
+    state.sub = 'num';
+    state.page = 'search';
+    state.tab = 'num';
     render();
   }
   const t = T();
@@ -769,7 +855,7 @@ function openBuildingSheet(g, model = '') {
 const mapTab = { map: null, abort: null, groups: [], q: '', full: false, tracking: false };
 function renderMapTab() {
   main.innerHTML = `
-    <div class="map-wrap glass ${mapTab.full ? 'full' : ''}" id="map-wrap">
+    <div class="map-wrap page" id="map-wrap">
       <div class="map-canvas" id="map-canvas"></div>
       <form class="map-search glass" id="map-form">
         <input class="input" id="map-q" placeholder="건물명, 주소, 승강기번호" value="${esc(mapTab.q)}" autocomplete="off"/>
@@ -778,8 +864,7 @@ function renderMapTab() {
       <div class="map-status glass" id="map-status" hidden></div>
       <button class="map-list-btn glass" id="map-list" ${mapTab.groups.length ? '' : 'hidden'}>${I.list}<span>목록 ${mapTab.groups.length}곳</span></button>
       <div class="map-ctrl">
-        <button class="glass" id="map-full" aria-label="전체화면">${mapTab.full ? I.shrink : I.expand}</button>
-        <button class="glass" id="map-me" aria-label="현재 위치">${I.locate}</button>
+        <button id="map-me" aria-label="현재 위치">${I.locate}</button>
       </div>
       ${mapTab.groups.length ? '' : `<div class="map-note glass">건물명(예: 관보빌딩) · 주소(예: 성남시 분당구 성남대로916번길) · 승강기번호로 검색하면 지도에 표시됩니다.${mapProvider === 'osm' ? '<br/>현재 OpenStreetMap 모드입니다. 카카오맵 키를 설정하면 위치 정확도가 높아집니다.' : ''}</div>`}
     </div>`;
@@ -799,12 +884,6 @@ function renderMapTab() {
     e.preventDefault();
     mapSearch(document.getElementById('map-q').value.trim());
   });
-  document.getElementById('map-full').onclick = () => {
-    mapTab.full = !mapTab.full;
-    document.getElementById('map-wrap').classList.toggle('full', mapTab.full);
-    document.getElementById('map-full').innerHTML = mapTab.full ? I.shrink : I.expand;
-    mapTab.map?.relayout();
-  };
   document.getElementById('map-me').onclick = locateMe;
   document.getElementById('map-list').onclick = () => {
     const sh = openSheet({
@@ -939,11 +1018,10 @@ async function openElevator(itemOrNo) {
     if (act === 'map') {
       sh.close();
       sheets.slice().forEach((s) => s.close());
-      state.tab = 'map';
       mapTab.q = item.buldNm;
       const groups = groupByBuilding([item]);
       mapTab.groups = groups;
-      render();
+      go('map');
       while (!mapTab.map) await new Promise((r) => setTimeout(r, 100));
       await plotGroups(mapTab.map, groups, { statusEl: document.getElementById('map-status') });
     }
@@ -980,6 +1058,11 @@ function detailHtml(e) {
     <div class="hero">
       <div><div class="no">${esc(fmtNo(e.elevatorNo))}</div><div class="sub">${esc(e.address1)} ${esc(e.address2 || '')}</div></div>
       <span class="status ${statusClass(e.elvtrStts)}">${esc(e.elvtrStts || '정보없음')}</span>
+    </div>
+    <div class="orbs-big">
+      <div class="orb-cap">${orbHtml('speed', speedMpm(e) === null ? null : Math.round(speedMpm(e)), 'm/min', ((speedMpm(e) || 0) / 300) * 100, true)}정격속도</div>
+      <div class="orb-cap">${orbHtml('load', loadKg(e), 'kg', ((loadKg(e) || 0) / 2000) * 100, true)}적재하중</div>
+      <div class="orb-cap">${orbHtml('floor', floorSpan(e), '개 층', ((floorSpan(e) || 0) / 40) * 100, true)}운행층수</div>
     </div>
     <div class="actions">
       <button class="btn ${bm ? 'on' : ''}" data-act="bm">${I.bookmark}${bm ? '북마크됨' : '북마크'}</button>
@@ -1108,7 +1191,8 @@ async function checkUpdates({ manual = false } = {}) {
    알림 / 프로필 / 설정 시트
    ===================================================================== */
 function updateBell() {
-  document.getElementById('bell-dot').hidden = !S.getNotifications().some((n) => !n.read);
+  const d = document.getElementById('bell-dot');
+  if (d) d.hidden = !unreadCount();
 }
 
 function openNotifications() {
@@ -1202,79 +1286,168 @@ function openProfile() {
   });
 }
 
-function openSettings() {
-  const sh = openSheet({ title: '설정', body: '' });
-  const open = { folders: new Set(['__none']) };
-  const draw = () => {
-    const st = S.getSettings();
-    const bms = S.getBookmarks();
-    const folders = S.getFolders();
-    const lim = S.limits();
-    const bmRow = (b) => `
-      <div class="li" data-open-no="${esc(b.no)}" role="button" tabindex="0">
-        <span class="grow"><b>${esc(b.item?.buldNm || '건물명 미기재')} · ${esc(unitName(b.item || {}))}</b><small>${esc(fmtNo(b.no))} · ${esc(b.item?.manufacturerName || '')} ${esc(b.item?.elvtrModel || '')}</small></span>
+/* =====================================================================
+   보관함 페이지 (북마크 · 폴더 · 최근 검색/조회)
+   ===================================================================== */
+const bmEntity = (b) => ({ ...(b.item || {}), ...(b.snap || {}), elevatorNo: b.no });
+
+function bmCard(b) {
+  const e = bmEntity(b);
+  const hasFolders = S.getFolders().length > 0;
+  return `<article class="rec card" data-open-no="${esc(b.no)}" role="button" tabindex="0">
+    <div class="rec-top">
+      <div style="min-width:0">
+        <div class="rec-name">${esc(e.buldNm || '건물명 미기재')}</div>
+        <div class="rec-sub" style="display:flex;align-items:center;gap:7px;flex-wrap:wrap"><span class="badge">${esc(unitName(e))}</span><span>${esc(fmtNo(b.no))}</span></div>
+      </div>
+      <div class="rec-acts">
         <button class="mini-btn ${b.notify ? 'on' : ''}" data-notify="${esc(b.no)}" aria-label="변동 알림">${b.notify ? I.bell : I.bellOff}</button>
-        ${folders.length ? `<button class="mini-btn" data-move="${esc(b.no)}" aria-label="폴더 이동">${I.move}</button>` : ''}
+        ${hasFolders ? `<button class="mini-btn" data-move="${esc(b.no)}" aria-label="폴더 이동">${I.move}</button>` : ''}
         <button class="mini-btn" data-unbm="${esc(b.no)}" aria-label="북마크 삭제">${I.trash}</button>
-      </div>`;
-    const folderBlock = (f) => {
-      const items = bms.filter((b) => (b.folderId || null) === (f ? f.id : null));
-      const id = f ? f.id : '__none';
-      if (!f && !items.length) return '';
-      const allOn = items.length && items.every((b) => b.notify);
-      return `<div class="folder">
-        <div class="folder-hd"><span class="ic" style="display:grid;color:var(--accent)">${f ? I.folder : I.bookmark}</span><span class="grow" data-fold="${id}" role="button">${esc(f ? f.name : '폴더 없음')} <small style="color:var(--text-3);font-weight:600">${items.length}</small></span>
-          ${items.length ? `<button class="mini-btn ${allOn ? 'on' : ''}" data-fnotify="${id}" aria-label="폴더 전체 변동 알림">${allOn ? I.bell : I.bellOff}</button>` : ''}
-          ${f ? `<button class="mini-btn" data-frename="${id}" aria-label="폴더 이름 변경">${I.edit}</button><button class="mini-btn" data-fdel="${id}" aria-label="폴더 삭제">${I.trash}</button>` : ''}
-          <button class="mini-btn" data-fold="${id}" aria-label="펼치기">${open.folders.has(id) ? I.chevD : I.chevR}</button></div>
-        ${open.folders.has(id) ? `<div class="list">${items.map(bmRow).join('') || '<small class="hint" style="padding:0 6px 6px">북마크 없음</small>'}</div>` : ''}
-      </div>`;
-    };
-    const sh_ = S.getSearchHistory();
-    const vh = S.getViewHistory();
-    const tabName = { num: '번호', name: '건물명', addr: '주소', map: '지도' };
-    sh.setBody(`
-      <div class="section"><h4>${I.cog}화면</h4>
-        <div class="switch"><span>테마</span><div class="seg">
-          ${['system', 'light', 'dark'].map((t) => `<button class="${st.theme === t ? 'on' : ''}" data-theme="${t}">${{ system: '시스템', light: '라이트', dark: '다크' }[t]}</button>`).join('')}
-        </div></div>
-        <div class="switch" style="margin-top:10px"><span>지도/목록 북마크 표시</span><button class="toggle ${st.showBookmarkMarks ? 'on' : ''}" data-tg="showBookmarkMarks" aria-label="북마크 표시"></button></div>
       </div>
-
-      <div class="section"><h4>${I.bell}변동 알림</h4>
-        <p class="hint" style="margin:0 0 8px">아래 북마크에서 알림을 켠 승강기의 교체·검사결과·상태 변화를 앱을 열 때 자동으로 확인합니다.</p>
-        <div class="switch"><span>기기 알림도 받기</span><button class="toggle ${st.deviceNotify ? 'on' : ''}" data-a="device" aria-label="기기 알림"></button></div>
-        <div class="actions" style="margin-top:10px"><button class="btn sm" data-a="check">${I.refresh}지금 변동 확인</button>
-          <small class="hint" style="align-self:center">${S.getMeta('lastCheck') ? `마지막 확인 ${fmtDateTime(S.getMeta('lastCheck'))}` : ''}</small></div>
+    </div>
+    <div class="rec-line"></div>
+    <div class="rec-body">
+      <div class="orbs">${orbsFor(e)}</div>
+      <div class="rec-note">
+        <span class="mf ${mfrClass(e.manufacturerName)}">${esc(e.manufacturerName || '제조사 미기재')}</span>
+        <span class="md">${esc(e.elvtrModel || '모델명 미기재')}</span>
+        <span class="status ${statusClass(e.elvtrStts)}">${esc(e.elvtrStts || '정보없음')}</span>
       </div>
+    </div>
+  </article>`;
+}
 
-      <div class="sub-hd"><h3>북마크 (${bms.length}/${lim.bookmarks}개)</h3>
-        <div class="actions"><button class="btn sm" data-a="newfolder">${I.folderPlus}새 폴더</button>${bms.length ? `<button class="btn sm danger" data-a="clearbm">전체 삭제</button>` : ''}</div></div>
-      ${bms.length || folders.length ? `${folders.map(folderBlock).join('')}${folderBlock(null)}` : `<div class="empty" style="padding:18px">${I.bookmark}<div>북마크 없음</div></div>`}
+function folderBlock(f) {
+  const id = f ? f.id : '__none';
+  const items = S.getBookmarks().filter((b) => (b.folderId || null) === (f ? f.id : null));
+  if (!f && !items.length) return '';
+  const allOn = items.length && items.every((b) => b.notify);
+  return `<section class="folder-sec">
+    <div class="folder-title"><span style="display:grid;color:var(--accent)">${f ? I.folder : I.bookmark}</span>
+      <span class="grow">${esc(f ? f.name : '폴더 없음')} <small>${items.length}</small></span>
+      ${items.length ? `<button class="mini-btn ${allOn ? 'on' : ''}" data-fnotify="${id}" aria-label="폴더 전체 변동 알림">${allOn ? I.bell : I.bellOff}</button>` : ''}
+      ${f ? `<button class="mini-btn" data-frename="${id}" aria-label="폴더 이름 변경">${I.edit}</button><button class="mini-btn" data-fdel="${id}" aria-label="폴더 삭제">${I.trash}</button>` : ''}
+    </div>
+    ${items.length ? items.map(bmCard).join('') : '<p class="hint">이 폴더는 비어 있어요. 북마크를 이동해 보세요.</p>'}
+  </section>`;
+}
 
-      <div class="sub-hd"><h3>검색 히스토리</h3>${sh_.length ? `<button class="btn sm danger" data-a="clearsh">검색 기록 삭제</button>` : ''}</div>
-      ${sh_.length ? `<div class="list">${sh_.slice(0, 15).map((h, i) => `<button class="li" data-sh="${i}"><span class="ic">${I.search}</span><span class="grow"><b>${esc(h.label)}</b><small>${tabName[h.tab] || ''} 검색 · ${fmtDateTime(h.at)}</small></span></button>`).join('')}</div>` : '<p class="hint">검색 히스토리 없음</p>'}
+function renderSaved() {
+  const bms = S.getBookmarks();
+  const folders = S.getFolders();
+  const lim = S.limits();
+  const sh = S.getSearchHistory();
+  const vh = S.getViewHistory();
+  const tabName = { num: '번호', name: '건물명', addr: '주소', map: '지도' };
+  main.innerHTML = `${headHtml()}
+    <p class="hint">북마크 ${bms.length}/${lim.bookmarks}개 · 폴더 ${folders.length}/${lim.folders}개 · 변동 알림 ${bms.filter((b) => b.notify).length}/${lim.notify}개</p>
+    ${folders.map(folderBlock).join('')}${folderBlock(null)}
+    ${!bms.length && !folders.length ? `<div class="empty card">${I.star}<div>아직 북마크가 없어요.<br/>승강기 카드의 북마크 버튼을 눌러 보관해 보세요.</div></div>` : ''}
+    <div class="sub-hd"><h3>최근 검색</h3>${sh.length ? `<button class="btn sm danger" data-a="clearsh">삭제</button>` : ''}</div>
+    ${sh.length ? `<div class="list hist-list">${sh.slice(0, 12).map((h, i) => `<button class="li card" data-sh="${i}"><span class="ic">${I.search}</span><span class="grow"><b>${esc(h.label)}</b><small>${tabName[h.tab] || ''} 검색 · ${fmtDateTime(h.at)}</small></span></button>`).join('')}</div>` : '<p class="hint">검색 기록이 없어요.</p>'}
+    <div class="sub-hd"><h3>최근 조회</h3>${vh.length ? `<button class="btn sm danger" data-a="clearvh">삭제</button>` : ''}</div>
+    ${vh.length ? `<div class="list hist-list">${vh.slice(0, 12).map((h) => `<button class="li card" data-vh="${esc(h.no)}"><span class="ic">${I.clock}</span><span class="grow"><b>${esc(h.buldNm || '건물명 미기재')} · ${esc(unitName({ elvtrAsignNo: h.asign, installationPlace: h.place }))}</b><small>${esc(fmtNo(h.no))} · ${fmtDateTime(h.at)}</small></span></button>`).join('')}</div>` : '<p class="hint">조회 기록이 없어요.</p>'}`;
+}
 
-      <div class="sub-hd"><h3>조회 히스토리</h3>${vh.length ? `<button class="btn sm danger" data-a="clearvh">조회 기록 삭제</button>` : ''}</div>
-      ${vh.length ? `<div class="list">${vh.slice(0, 15).map((h) => `<button class="li" data-vh="${esc(h.no)}"><span class="ic">${I.clock}</span><span class="grow"><b>${esc(h.buldNm || '건물명 미기재')} · ${esc(unitName({ elvtrAsignNo: h.asign, installationPlace: h.place }))}</b><small>${esc(fmtNo(h.no))} · ${fmtDateTime(h.at)}</small></span></button>`).join('')}</div>` : '<p class="hint">조회 히스토리 없음</p>'}
+/* =====================================================================
+   설정 페이지
+   ===================================================================== */
+function renderSettings() {
+  const st = S.getSettings();
+  const p = S.getProfile();
+  const days = p.attendance.length;
+  const lv = S.levelOf(days);
+  const next = S.LEVELS.find((l) => l.lv === lv.lv + 1);
+  const name = p.nickname || 'Elmotion 사용자';
+  const themes = [['light', '라이트', 'l'], ['dark', '다크', 'd'], ['system', '시스템', 's']];
+  main.innerHTML = `${headHtml()}
+    <section class="set-card card"><h3>테마 선택</h3>
+      <div class="theme-pick">${themes
+        .map(([k, l, c]) => `<button class="theme-opt ${st.theme === k ? 'on' : ''}" data-theme="${k}"><span class="theme-prev ${c}">${k === 'system' ? '<i class="sys"></i>' : '<i></i><i></i><i></i>'}</span>${l}</button>`)
+        .join('')}</div>
+    </section>
+    <section class="set-card card">
+      <div class="set-row"><div style="display:flex;gap:14px;align-items:center;min-width:0"><div class="avatar">${esc(name.slice(0, 1))}</div>
+        <div class="tx"><b style="font-size:18px">${esc(name)}</b><span class="lv-line"><span class="lv">LV ${lv.lv}. ${esc(lv.name)}</span><em>출석 ${days}일</em></span></div></div>
+        <button class="btn" data-a="profile">프로필</button></div>
+      ${next ? `<div class="bar"><i style="width:${Math.round(((days - lv.days) / (next.days - lv.days)) * 100)}%"></i></div><span class="hint" style="padding:0">다음 레벨까지 ${next.days - days}일 남았어요.</span>` : '<span class="hint" style="padding:0">최고 레벨이에요!</span>'}
+    </section>
+    <section class="set-card card"><h3>변동 알림</h3>
+      <div class="set-row"><div class="tx"><b>기기 알림</b><span>알림을 켠 북마크가 바뀌면 기기 알림도 보내요.</span></div><button class="toggle ${st.deviceNotify ? 'on' : ''}" data-a="device" aria-label="기기 알림"></button></div>
+      <div class="set-row"><div class="tx"><b>지금 변동 확인</b><span>${S.getMeta('lastCheck') ? `마지막 확인 ${fmtDateTime(S.getMeta('lastCheck'))}` : '앱을 열 때 6시간마다 자동으로 확인해요.'}</span></div><button class="btn" data-a="check">${I.refresh}확인</button></div>
+    </section>
+    <section class="set-card card"><h3>표시</h3>
+      <div class="set-row"><div class="tx"><b>북마크 표시</b><span>지도·목록에서 북마크한 승강기에 표시를 달아요.</span></div><button class="toggle ${st.showBookmarkMarks ? 'on' : ''}" data-tg="showBookmarkMarks" aria-label="북마크 표시"></button></div>
+      <div class="set-row"><div class="tx"><b>지도</b><span>${mapProvider === 'kakao' ? '카카오맵' : 'OpenStreetMap (카카오맵 키 미설정)'}</span></div></div>
+    </section>
+    <section class="set-card card">
+      <button class="link-row" data-a="onboard">사용법 다시 보기 ${I.chevR}</button>
+      <button class="link-row" data-a="terms">약관 및 데이터 안내 ${I.chevR}</button>
+    </section>
+    <button class="btn danger" data-a="reset" style="align-self:center">${I.trash}이 기기의 모든 데이터 삭제</button>
+    <div class="footer">Elmotion Find 1.1.0<br/>© 2026 Elmotion. All rights reserved.</div>`;
+}
 
-      <div class="section"><h4>${I.info}서비스 정보</h4>
-        <p class="hint" style="margin:0">데이터 출처: 한국승강기안전공단 승강기 정보 서비스(공공데이터포털) · 정부 기관 비공식 서비스<br/>지도: ${mapProvider === 'kakao' ? '카카오맵' : 'OpenStreetMap (카카오맵 키 미설정)'}<br/>개인정보: 모든 사용자 데이터는 이 기기의 브라우저 저장소에만 보관되며 서버로 전송되지 않습니다.</p>
-      </div>`);
-  };
-  draw();
-  sh.el.addEventListener('click', async (e) => {
-    const t = (sel) => e.target.closest(sel);
-    let el;
+function openTerms() {
+  openSheet({
+    title: '약관 및 데이터 안내',
+    small: true,
+    body: `<p class="hint" style="font-size:14px;color:var(--text-2)">승강기 정보는 한국승강기안전공단이 공공데이터포털로 제공하는 자료를 그대로 보여 드려요. 정부 기관의 공식 서비스가 아니며, 안전 점검이나 검사 결과를 대신하지 않아요.<br/><br/>북마크·폴더·기록·알림은 이 기기의 브라우저 저장소에만 보관되고 서버로 전송되지 않아요. 브라우저 데이터를 지우면 함께 사라져요.</p>`,
+    footer: `<button class="btn-primary" data-close>확인</button>`,
+  });
+}
+
+/* =====================================================================
+   화면 공통 클릭 처리 (헤더 · 보관함 · 설정)
+   ===================================================================== */
+async function mainClick(e) {
+  const t = (sel) => e.target.closest(sel);
+  let el;
+  if ((el = t('[data-sub]'))) {
+    if (el.dataset.sub !== state.tab) go('search', el.dataset.sub);
+    return;
+  }
+  if ((el = t('[data-head]'))) {
+    const h = el.dataset.head;
+    if (h === 'bell') return openNotifications();
+    if (h === 'help') return openOnboarding();
+    if (h === 'newfolder') {
+      const name = prompt('새 폴더명');
+      if (name?.trim()) {
+        try {
+          S.addFolder(name);
+        } catch (err) {
+          alert(err.message);
+        }
+        render();
+      }
+      return;
+    }
+    if (h === 'clearbm') {
+      if (confirmDialog('모든 북마크와 폴더를 삭제하시겠습니까?')) {
+        S.clearBookmarks();
+        render();
+      }
+      return;
+    }
+  }
+  if (state.page === 'settings') {
     if ((el = t('[data-theme]'))) {
       S.setSettings({ theme: el.dataset.theme });
       applyTheme();
-    } else if ((el = t('[data-tg]'))) {
+      return render();
+    }
+    if ((el = t('[data-tg]'))) {
       const k = el.dataset.tg;
       S.setSettings({ [k]: !S.getSettings()[k] });
-      renderResults();
-    } else if ((el = t('[data-a]'))) {
+      return render();
+    }
+    if ((el = t('[data-a]'))) {
       const a = el.dataset.a;
+      if (a === 'profile') return openProfile();
+      if (a === 'terms') return openTerms();
+      if (a === 'onboard') return openOnboarding();
       if (a === 'device') {
         const on = !S.getSettings().deviceNotify;
         if (on) {
@@ -1284,98 +1457,150 @@ function openSettings() {
           new Notification('Elmotion Find', { body: '기기 알림이 활성화되었습니다!', icon: '/icon-192.png' });
         }
         S.setSettings({ deviceNotify: on });
+        return render();
       }
       if (a === 'check') {
         el.disabled = true;
         await checkUpdates({ manual: true });
+        return render();
       }
-      if (a === 'newfolder') {
-        const name = prompt('새 폴더명');
-        if (name?.trim()) {
-          try {
-            S.addFolder(name);
-          } catch (err) {
-            alert(err.message);
-          }
-        }
+      if (a === 'reset' && confirmDialog('북마크, 폴더, 히스토리, 알림, 출석 기록이 모두 삭제됩니다. 계속하시겠습니까?')) {
+        S.resetAll();
+        S.syncAttendance();
+        applyTheme();
+        updateBell();
+        toast('모든 데이터를 삭제했습니다.');
+        render();
       }
-      if (a === 'clearbm' && confirmDialog('모든 북마크와 폴더를 삭제하시겠습니까?')) S.clearBookmarks();
-      if (a === 'clearsh' && confirmDialog('전체 검색 히스토리를 삭제하시겠습니까?')) S.clearSearchHistory();
-      if (a === 'clearvh' && confirmDialog('전체 조회 히스토리를 삭제하시겠습니까?')) S.clearViewHistory();
-    } else if ((el = t('[data-notify]'))) {
-      e.stopPropagation();
-      const b = S.getBookmarks().find((x) => x.no === el.dataset.notify);
-      try {
-        S.setNotify(b.no, !b.notify);
-      } catch (err) {
-        alert(err.message);
-      }
-    } else if ((el = t('[data-fnotify]'))) {
-      const id = el.dataset.fnotify === '__none' ? null : el.dataset.fnotify;
-      const items = S.getBookmarks().filter((b) => (b.folderId || null) === id);
-      const turnOn = !items.every((b) => b.notify);
-      try {
-        for (const b of items) if (b.notify !== turnOn) S.setNotify(b.no, turnOn);
-      } catch (err) {
-        alert(err.message);
-      }
-    } else if ((el = t('[data-move]'))) {
-      e.stopPropagation();
-      const no = el.dataset.move;
-      const pick = openSheet({
-        title: '폴더 이동',
-        small: true,
-        body: `<div class="list"><button class="li" data-f=""><span class="ic">${I.bookmark}</span><span class="grow"><b>폴더 없음</b></span></button>${S.getFolders()
-          .map((f) => `<button class="li" data-f="${f.id}"><span class="ic">${I.folder}</span><span class="grow"><b>${esc(f.name)}</b></span></button>`)
-          .join('')}</div>`,
-      });
-      pick.el.addEventListener('click', (ev) => {
-        const b = ev.target.closest('[data-f]');
-        if (!b) return;
-        S.updateBookmark(no, { folderId: b.dataset.f || null });
-        pick.close();
+    }
+    return;
+  }
+  if (state.page !== 'saved') return;
+  if ((el = t('[data-notify]'))) {
+    e.stopPropagation();
+    const b = S.getBookmarks().find((x) => x.no === el.dataset.notify);
+    try {
+      S.setNotify(b.no, !b.notify);
+    } catch (err) {
+      alert(err.message);
+    }
+    return render();
+  }
+  if ((el = t('[data-fnotify]'))) {
+    const id = el.dataset.fnotify === '__none' ? null : el.dataset.fnotify;
+    const items = S.getBookmarks().filter((b) => (b.folderId || null) === id);
+    const turnOn = !items.every((b) => b.notify);
+    try {
+      for (const b of items) if (b.notify !== turnOn) S.setNotify(b.no, turnOn);
+    } catch (err) {
+      alert(err.message);
+    }
+    return render();
+  }
+  if ((el = t('[data-move]'))) {
+    e.stopPropagation();
+    const no = el.dataset.move;
+    const pick = openSheet({
+      title: '폴더 이동',
+      small: true,
+      body: `<div class="list"><button class="li" data-f=""><span class="ic">${I.bookmark}</span><span class="grow"><b>폴더 없음</b></span></button>${S.getFolders()
+        .map((f) => `<button class="li" data-f="${f.id}"><span class="ic">${I.folder}</span><span class="grow"><b>${esc(f.name)}</b></span></button>`)
+        .join('')}</div>`,
+    });
+    pick.el.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-f]');
+      if (!b) return;
+      S.updateBookmark(no, { folderId: b.dataset.f || null });
+      pick.close();
+      render();
+    });
+    return;
+  }
+  if ((el = t('[data-unbm]'))) {
+    e.stopPropagation();
+    S.removeBookmark(el.dataset.unbm);
+    return render();
+  }
+  if ((el = t('[data-frename]'))) {
+    const f = S.getFolders().find((x) => x.id === el.dataset.frename);
+    const name = prompt('폴더 이름', f.name);
+    if (name?.trim()) S.renameFolder(f.id, name.trim());
+    return render();
+  }
+  if ((el = t('[data-fdel]'))) {
+    if (confirmDialog('폴더를 삭제할까요? (북마크는 "폴더 없음"으로 이동합니다)')) S.deleteFolder(el.dataset.fdel);
+    return render();
+  }
+  if ((el = t('[data-sh]'))) return rerunHistory(S.getSearchHistory()[Number(el.dataset.sh)]);
+  if ((el = t('[data-vh]'))) return openElevator(el.dataset.vh);
+  if ((el = t('[data-open-no]'))) return openElevator(el.dataset.openNo);
+  if ((el = t('[data-a]'))) {
+    const a = el.dataset.a;
+    if (a === 'clearsh' && confirmDialog('전체 검색 히스토리를 삭제하시겠습니까?')) S.clearSearchHistory();
+    if (a === 'clearvh' && confirmDialog('전체 조회 히스토리를 삭제하시겠습니까?')) S.clearViewHistory();
+    render();
+  }
+}
+
+/* =====================================================================
+   튜토리얼 (온보딩)
+   ===================================================================== */
+const ONB = [
+  { chip: 'search', art: 'img', h: '찾으세요.', p: '건물명·주소·승강기 번호로 전국의 승강기를 검색해요.' },
+  { chip: 'search', art: 'orbs', h: '카드로 보세요.', p: '속도·하중·층수는 유리 구슬로, 제조사와 모델, 운행 상태까지 한눈에 보여줘요.' },
+  { chip: 'map', art: 'pills', h: '지도에서 확인해요.', p: '건물마다 설치된 모델을 알약으로 보여줘요. 누르면 그 모델만 모아 볼 수 있어요.' },
+  { chip: 'saved', art: 'bm', h: '보관하고 알아요.', p: '관심 승강기를 폴더로 정리하고, 교체나 검사 결과가 바뀌면 알림 내역에 알려드려요.' },
+  { chip: 'settings', art: 'theme', h: '내 취향대로.', p: '라이트·다크·시스템 테마를 고르세요. 모든 기록은 이 기기에만 저장돼요.' },
+];
+function onbArt(a) {
+  if (a === 'img') return '<img src="/icon-512.png" alt="" />';
+  if (a === 'orbs') return `<div class="orbs">${orbHtml('speed', 105, 'm/min', 35)}${orbHtml('load', 1150, 'kg', 58)}${orbHtml('floor', 12, '개 층', 30)}</div>`;
+  if (a === 'pills') return '<div class="pills"><span class="mp mp-hd">GTLX-GH-1(M) <b>2</b></span><span class="mp mp-tk">CV60 <b>1</b></span><span class="mp mp-otis">DI1 <b>2</b></span></div>';
+  if (a === 'bm') return `<span class="orb speed lg" style="--fill:72%;width:104px;height:104px"><i class="liq"></i><span class="v">${I.star.replace('<svg', '<svg style="width:44px;height:44px;color:#fff"')}</span></span>`;
+  return '<div class="theme-pick" style="width:86%;gap:8px"><span class="theme-prev l"><i></i><i></i><i></i></span><span class="theme-prev d"><i></i><i></i><i></i></span></div>';
+}
+function openOnboarding() {
+  if (document.querySelector('.onb')) return;
+  let i = 0;
+  const el = document.createElement('div');
+  el.className = 'onb';
+  const chips = [['search', '검색'], ['map', '지도'], ['saved', '보관함'], ['settings', '설정']];
+  const done = () => {
+    el.remove();
+    S.setSettings({ onboarded: true });
+  };
+  const draw = () => {
+    const sl = ONB[i];
+    const label = chips.find((c) => c[0] === sl.chip)[1];
+    el.innerHTML = `
+      <div class="onb-top"><div class="chip-tabs">${chips.map(([k, l]) => `<span class="ct ${sl.chip === k ? 'on' : ''}">${l}</span>`).join('')}</div><button class="skip" data-onb="skip">건너뛰기</button></div>
+      <div class="onb-main"><div class="onb-art">${onbArt(sl.art)}</div><div class="onb-step">${label} · ${i + 1}/${ONB.length}</div><h2>${sl.h}</h2><p>${sl.p}</p></div>
+      <div class="onb-dots">${ONB.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
+      <button class="btn-primary" data-onb="next">${i === ONB.length - 1 ? '시작하기' : '다음'}</button>`;
+  };
+  el.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-onb]')?.dataset.onb;
+    if (a === 'skip') done();
+    if (a === 'next') {
+      if (i < ONB.length - 1) {
+        i++;
         draw();
-      });
-      return;
-    } else if ((el = t('[data-unbm]'))) {
-      e.stopPropagation();
-      S.removeBookmark(el.dataset.unbm);
-      renderResults();
-    } else if ((el = t('[data-frename]'))) {
-      const f = S.getFolders().find((x) => x.id === el.dataset.frename);
-      const name = prompt('폴더 이름', f.name);
-      if (name?.trim()) S.renameFolder(f.id, name.trim());
-    } else if ((el = t('[data-fdel]'))) {
-      if (confirmDialog('폴더를 삭제할까요? (북마크는 "폴더 없음"으로 이동합니다)')) S.deleteFolder(el.dataset.fdel);
-    } else if ((el = t('[data-fold]'))) {
-      const id = el.dataset.fold;
-      open.folders.has(id) ? open.folders.delete(id) : open.folders.add(id);
-    } else if ((el = t('[data-open-no]'))) {
-      openElevator(el.dataset.openNo);
-      return;
-    } else if ((el = t('[data-sh]'))) {
-      const h = S.getSearchHistory()[Number(el.dataset.sh)];
-      sh.close();
-      rerunHistory(h);
-      return;
-    } else if ((el = t('[data-vh]'))) {
-      openElevator(el.dataset.vh);
-      return;
-    } else return;
-    draw();
+      } else done();
+    }
   });
+  draw();
+  document.body.appendChild(el);
 }
 
 function rerunHistory(h) {
   if (!h) return;
-  state.tab = h.tab;
   if (h.tab === 'map') {
-    render();
+    go('map');
     mapSearch(h.form.q);
     return;
   }
   state.tabs[h.tab].form = { ...h.form };
-  render();
+  go('search', h.tab);
   runSearch({ fromHistory: true });
 }
 
@@ -1387,7 +1612,7 @@ function applyTheme() {
   const t = S.getSettings().theme;
   const dark = t === 'dark' || (t === 'system' && mq.matches);
   document.documentElement.classList.toggle('dark', dark);
-  document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#12134a' : '#e9ebff');
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#090d18' : '#eef1f8');
 }
 mq.addEventListener?.('change', applyTheme);
 
@@ -1404,29 +1629,29 @@ function showLevelUp({ from, to }) {
   });
 }
 
-document.getElementById('tabbar').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-tab]');
-  if (!b || b.dataset.tab === state.tab) return;
-  if (state.tab !== 'map') readForm();
-  state.tab = b.dataset.tab;
-  mapTab.map = null;
-  resultMap = null;
-  history.replaceState(null, '', `#${state.tab}`);
-  render();
-  window.scrollTo({ top: 0 });
+main.addEventListener('click', mainClick);
+document.getElementById('dock').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-page]');
+  if (!b) return;
+  if (b.dataset.page === state.page) return window.scrollTo({ top: 0, behavior: 'smooth' });
+  go(b.dataset.page);
 });
-document.getElementById('btn-bell').onclick = openNotifications;
-document.getElementById('btn-profile').onclick = openProfile;
-document.getElementById('btn-settings').onclick = openSettings;
 
 function init() {
   const h = location.hash.slice(1);
-  if (state.tabs[h]) state.tab = h;
+  if (['num', 'name', 'addr'].includes(h)) {
+    state.sub = h;
+    state.tab = h;
+  } else if (['map', 'saved', 'settings'].includes(h)) {
+    state.page = h;
+    state.tab = h === 'map' ? 'map' : state.sub;
+  }
   applyTheme();
   render();
   updateBell();
   const up = S.syncAttendance();
-  if (up) setTimeout(() => showLevelUp(up), 600);
+  if (!S.getSettings().onboarded) openOnboarding();
+  else if (up) setTimeout(() => showLevelUp(up), 600);
   const last = S.getMeta('lastCheck', 0);
   if (Date.now() - last > 6 * 3600 * 1000) setTimeout(() => checkUpdates(), 1500);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});

@@ -60,7 +60,7 @@ export function syncAttendance() {
 
 /* ---------- 설정 ---------- */
 export function getSettings() {
-  return { theme: 'dark', showBookmarkMarks: true, noticeClosed: false, ...read('settings', {}) };
+  return { theme: 'system', showBookmarkMarks: true, noticeClosed: false, ...read('settings', {}) };
 }
 export function setSettings(patch) {
   write('settings', { ...getSettings(), ...patch });
