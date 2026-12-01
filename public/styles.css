@@ -247,10 +247,15 @@ main { margin-top: 14px; display: flex; flex-direction: column; gap: 14px; }
 .map-status { position: absolute; z-index: 5; top: 68px; left: 50%; transform: translateX(-50%); padding: 7px 12px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
 .map-list-btn { position: absolute; z-index: 5; left: 12px; bottom: 16px; height: 42px; padding: 0 14px; border-radius: 13px; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--text); }
 .map-note { position: absolute; inset: auto 12px 70px 12px; z-index: 4; font-size: 11.5px; color: var(--text-2); padding: 8px 12px; border-radius: 12px; text-align: center; }
-.pin { width: max-content; display: flex; align-items: center; gap: 4px; padding: 4px 10px 4px 5px; border-radius: 99px; font-size: 12px; font-weight: 800; white-space: nowrap; color: #241a63; background: linear-gradient(90deg, #e2c6ff, #a98bff); box-shadow: 0 6px 14px -4px rgba(109,93,252,.7); border: 2px solid rgba(255,255,255,.85); transform: translate(-50%, -100%); cursor: pointer; }
-.pin.bm { background: linear-gradient(135deg, #f59e0b, #f97316); }
-.pin i { font-style: normal; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: rgba(255,255,255,.28); font-size: 11px; }
-.pin b { max-width: 110px; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+.pin-stack { width: max-content; display: flex; flex-direction: column; align-items: center; gap: 3px; transform: translate(-50%, -100%); cursor: pointer; }
+.mp { width: max-content; max-width: 150px; overflow: hidden; text-overflow: ellipsis; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; line-height: 1.25; white-space: nowrap; color: #fff; border: 2px solid rgba(255,255,255,.92); box-shadow: 0 4px 10px -3px rgba(10,10,60,.55); }
+.mp b { font-weight: 900; margin-left: 1px; }
+.mp-hd { background: #0f9d6b; }
+.mp-otis { background: #5b4cf0; }
+.mp-tk { background: #0b8fd9; }
+.mp-jp { background: #d92d3f; }
+.mp-etc { background: #8a4a1d; }
+.mp-more { background: #475569; }
 .leaflet-div-icon.pin-wrap { background: none; border: 0; }
 .me-dot { width: 16px; height: 16px; border-radius: 50%; background: #3b82f6; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(59,130,246,.25); transform: translate(-50%, -50%); }
 .leaflet-container { font-family: inherit !important; background: transparent !important; }

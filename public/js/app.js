@@ -636,9 +636,38 @@ async function loadWholeBuilding(no, { switchTab = false } = {}) {
 /* =====================================================================
    지도 (결과 지도 · 지도 탭 공용)
    ===================================================================== */
+const NO_MODEL = '모델 미기재';
+const MAX_PILLS = 6;
+
+// 건물 한 곳에 설치된 모든 승강기를 모델명별로 묶어 "모델명 대수" 알약으로 쌓아서 표시
+function modelBuckets(g) {
+  const map = new Map();
+  for (const e of g.items) {
+    const model = e.elvtrModel || NO_MODEL;
+    if (!map.has(model)) map.set(model, { model, count: 0, mfr: {}, bm: false });
+    const b = map.get(model);
+    b.count++;
+    const m = e.manufacturerName || '';
+    b.mfr[m] = (b.mfr[m] || 0) + 1;
+    if (S.isBookmarked(e.elevatorNo)) b.bm = true;
+  }
+  return [...map.values()]
+    .map((b) => ({ ...b, mfrName: Object.entries(b.mfr).sort((a, c) => c[1] - a[1])[0]?.[0] || '' }))
+    .sort((a, b) => b.count - a.count || a.model.localeCompare(b.model));
+}
+
 function pinHtml(g) {
-  const bm = g.items.some((e) => S.isBookmarked(e.elevatorNo));
-  return `<div class="pin ${bm ? 'bm' : ''}"><i>${g.items.length}</i><b>${esc(g.buldNm || '건물')}</b></div>`;
+  const buckets = modelBuckets(g);
+  const shown = buckets.slice(0, MAX_PILLS);
+  const showBm = S.getSettings().showBookmarkMarks;
+  const pills = shown
+    .map(
+      (b) =>
+        `<span class="mp ${mfrClass(b.mfrName).replace('m-', 'mp-')}" data-model="${esc(b.model)}" title="${esc(g.buldNm || '')} · ${esc(b.mfrName)}">${b.bm && showBm ? '★ ' : ''}${esc(b.model)} <b>${b.count}</b></span>`,
+    )
+    .join('');
+  const more = buckets.length > shown.length ? `<span class="mp mp-more" data-model="">+${buckets.length - shown.length}종</span>` : '';
+  return `<div class="pin-stack">${pills}${more}</div>`;
 }
 
 async function plotGroups(map, groups, { statusEl, signal, max = mapProvider === 'kakao' ? 300 : 40 } = {}) {
@@ -663,7 +692,7 @@ async function plotGroups(map, groups, { statusEl, signal, max = mapProvider ===
         if (pos) {
           positions.push(pos);
           g.pos = pos;
-          map.addPin(pos, pinHtml(g), () => openBuildingSheet(g));
+          map.addPin(pos, pinHtml(g), (ev) => openBuildingSheet(g, modelFromEvent(ev)));
           if (positions.length === 1 || positions.length % 10 === 0) map.fit(positions);
         } else failed++;
       } catch (e) {
@@ -698,13 +727,33 @@ async function mountResultMap(groups) {
   }
 }
 
-function openBuildingSheet(g) {
+// 지도 핀에서 클릭한 모델명(알약) 읽기. 카카오/Leaflet 이벤트 모두 지원
+function modelFromEvent(ev) {
+  const t = ev?.target || ev?.originalEvent?.target;
+  const el = t?.closest?.('[data-model]');
+  return el ? el.dataset.model : '';
+}
+
+function openBuildingSheet(g, model = '') {
+  let only = model;
+  const draw = () => {
+    const items = only ? g.items.filter((e) => (e.elvtrModel || NO_MODEL) === only) : g.items;
+    const bar = only
+      ? `<div class="actions" style="margin-bottom:10px"><span class="chip">${esc(only)} ${items.length}대</span><button class="btn sm" data-showall>건물 전체 ${g.items.length}대 보기</button></div>`
+      : '';
+    return `${bar}<div class="bld-body" style="padding:0">${items.map(evCard).join('')}</div>`;
+  };
   const sh = openSheet({
     title: g.buldNm || '건물명 없음',
     sub: esc(`${g.address1} ${g.address2 || ''}`),
-    body: `<div class="bld-body" style="padding:0">${g.items.map(evCard).join('')}</div>`,
+    body: draw(),
   });
   sh.el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-showall]')) {
+      only = '';
+      sh.setBody(draw());
+      return;
+    }
     const bmBtn = e.target.closest('[data-bm]');
     if (bmBtn) {
       const item = g.items.find((x) => x.elevatorNo === bmBtn.dataset.bm);
@@ -739,7 +788,7 @@ function renderMapTab() {
       mapTab.map = await createMap(document.getElementById('map-canvas'));
       if (mapTab.groups.length) {
         const pos = mapTab.groups.filter((g) => g.pos);
-        pos.forEach((g) => mapTab.map.addPin(g.pos, pinHtml(g), () => openBuildingSheet(g)));
+        pos.forEach((g) => mapTab.map.addPin(g.pos, pinHtml(g), (ev) => openBuildingSheet(g, modelFromEvent(ev))));
         mapTab.map.fit(pos.map((g) => g.pos));
       }
     } catch (e) {

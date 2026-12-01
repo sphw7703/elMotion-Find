@@ -139,7 +139,7 @@ class OsmMap {
     const L = window.L;
     const icon = L.divIcon({ className: 'pin-wrap', html, iconSize: [0, 0] });
     const m = L.marker(pos, { icon }).addTo(this.map);
-    if (onClick) m.on('click', onClick);
+    if (onClick) m.on('click', (e) => onClick(e.originalEvent));
     this.markers.push(m);
     return m;
   }
@@ -178,7 +178,7 @@ class KakaoMap {
     node.innerHTML = html;
     const content = node.firstElementChild;
     if (onClick) content.addEventListener('click', onClick);
-    const o = new this.k.CustomOverlay({ position: new this.k.LatLng(pos[0], pos[1]), content, yAnchor: 0, xAnchor: 0 });
+    const o = new this.k.CustomOverlay({ position: new this.k.LatLng(pos[0], pos[1]), content, yAnchor: 0, xAnchor: 0, zIndex: 3 });
     o.setMap(this.map);
     this.markers.push(o);
     return o;
