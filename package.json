@@ -1,0 +1,11 @@
+{
+  "name": "elmotion-find",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Elmotion Find - 승강기 정보 조회 PWA",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=18" }
+}
