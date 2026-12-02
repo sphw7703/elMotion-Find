@@ -892,17 +892,20 @@ function openBuildingSheet(g, model = '') {
 }
 
 // ----- 지도 탭 (검색 없이도 화면 범위의 승강기를 자동 표시) -----
-// 축척 단계(카카오맵 레벨): 4 ≈ 100m. 이 단계 이하에서는 화면 안의 모든 건물을 표시하고,
-// 멀어질수록 격자 칸마다 승강기가 가장 많은 건물 하나만 남겨 표시 수를 줄입니다.
+// 축척 단계(카카오맵 레벨): 1 ≈ 20m, 2 ≈ 30m, 3 ≈ 50m, 4 ≈ 100m. 25m 축척에 해당하는 레벨 2 이하에서는
+// 화면 안의 모든 건물을 표시하고, 멀어질수록 격자 칸마다 승강기가 가장 많은 건물 하나만 남겨 표시 수를 줄입니다.
+const ALL_LEVEL = 2;
 const LOD = (level) => {
-  if (level <= 4) return { cols: 0, pills: MAX_PILLS, cap: Infinity, dong: true };
+  if (level <= ALL_LEVEL) return { cols: 0, pills: MAX_PILLS, cap: Infinity, dong: true };
+  if (level === 3) return { cols: 10, pills: 3, cap: 900, dong: true };
+  if (level === 4) return { cols: 8, pills: 3, cap: 700, dong: true };
   if (level === 5) return { cols: 7, pills: 3, cap: 500, dong: true };
   if (level === 6) return { cols: 5, pills: 2, cap: 160, dong: true };
   if (level === 7) return { cols: 4, pills: 1, cap: 70, dong: false };
   if (level === 8) return { cols: 3, pills: 1, cap: 60, dong: false };
   return { cols: 2, pills: 1, cap: 50, dong: false };
 };
-const FAR_HINT = '지도를 100m 축척까지 확대하면 모든 건물의 승강기가 표시돼요.';
+const FAR_HINT = '지도를 25m 축척까지 확대하면 모든 건물의 승강기가 표시돼요.';
 const DEFAULT_VIEW = { center: [37.5665, 126.978], level: 5 };
 const SEARCH_PLACEHOLDER = '건물명(예: 관보빌딩) · 주소(예: 성남시 분당구 성남대로916번길) · 승강기번호로 검색하면 지도에 표시됩니다.';
 
@@ -1041,7 +1044,7 @@ async function onViewChange() {
     regions = { sigungus: [], dongs: new Set() };
   }
   if (mapTab.token !== my) return;
-  if (!regions.sigungus.length) return mapStatus(view.level > 4 ? FAR_HINT : '');
+  if (!regions.sigungus.length) return mapStatus(view.level > ALL_LEVEL ? FAR_HINT : '');
   mapTab.areas = regions.sigungus.map((r) => ensureArea(r.sido, r.sigungu));
   const tried = new Set();
   let budget = lod.cap;
@@ -1107,7 +1110,7 @@ async function onViewChange() {
   refreshPins();
   const failed = mapTab.areas.find((a) => a.status === 'error');
   if (failed && !mapTab.areas.some((a) => a.groups.length)) mapStatus(`승강기 정보를 불러오지 못했습니다. (${failed.error})`);
-  else mapStatus(view.level > 4 ? FAR_HINT : '');
+  else mapStatus(view.level > ALL_LEVEL ? FAR_HINT : '');
 }
 
 // 지금 화면(범위)에 보일 건물을 골라 지도에 그림. 이미 그려진 핀은 그대로 둠.
