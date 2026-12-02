@@ -234,7 +234,7 @@ class KakaoMap {
     node.innerHTML = html;
     const content = node.firstElementChild;
     if (onClick) content.addEventListener('click', onClick);
-    const o = new this.k.CustomOverlay({ position: new this.k.LatLng(pos[0], pos[1]), content, yAnchor: 0, xAnchor: 0, zIndex: 3 });
+    const o = new this.k.CustomOverlay({ position: new this.k.LatLng(pos[0], pos[1]), content, yAnchor: 0, xAnchor: 0, zIndex: 10 + Math.round((90 - pos[0]) * 10000) });
     o.setMap(this.map);
     this.markers.push(o);
     return o;
