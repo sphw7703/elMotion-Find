@@ -54,7 +54,7 @@ const saveCache = (() => {
     clearTimeout(t);
     t = setTimeout(() => {
       try {
-        const entries = [...cacheMap().entries()].slice(-3000);
+        const entries = [...cacheMap().entries()].slice(-12000);
         localStorage.setItem(GEO_KEY, JSON.stringify(Object.fromEntries(entries)));
       } catch {}
     }, 500);
@@ -87,6 +87,36 @@ function kakaoGeocode(addr) {
   });
 }
 
+// 캐시에 있으면 즉시 좌표를 돌려줌 (없으면 undefined, 실패로 기록된 주소는 null)
+const failedAddr = new Set();
+export function peekGeo(addr) {
+  const key = String(addr || '').trim();
+  const c = cacheMap();
+  if (c.has(key)) return c.get(key);
+  if (failedAddr.has(key)) return null;
+  return undefined;
+}
+
+// 좌표 → 행정구역(시도·시군구·법정동). 카카오맵에서만 지원
+export async function regionOf(lat, lng) {
+  if (provider !== 'kakao') return null;
+  await loadMapLib();
+  return new Promise((resolve) => {
+    const g = new window.kakao.maps.services.Geocoder();
+    g.coord2RegionCode(lng, lat, (result, status) => {
+      if (status !== window.kakao.maps.services.Status.OK || !result?.length) return resolve(null);
+      const b = result.find((r) => r.region_type === 'B') || result[0];
+      const h = result.find((r) => r.region_type === 'H');
+      resolve({
+        sido: b.region_1depth_name,
+        sigungu: b.region_2depth_name,
+        dong: b.region_3depth_name,
+        dong2: h?.region_3depth_name || '',
+      });
+    });
+  });
+}
+
 export async function geocode(addr, signal) {
   const key = String(addr || '').trim();
   if (!key) return null;
@@ -107,7 +137,7 @@ export async function geocode(addr, signal) {
   if (pos) {
     c.set(key, pos);
     saveCache();
-  }
+  } else failedAddr.add(key);
   return pos;
 }
 
@@ -134,6 +164,18 @@ class OsmMap {
   clear() {
     this.markers.forEach((m) => m.remove());
     this.markers = [];
+  }
+  removePin(m) {
+    m.remove();
+    this.markers = this.markers.filter((x) => x !== m);
+  }
+  getView() {
+    const b = this.map.getBounds();
+    const c = this.map.getCenter();
+    return { level: 20 - this.map.getZoom(), center: [c.lat, c.lng], sw: [b.getSouth(), b.getWest()], ne: [b.getNorth(), b.getEast()] };
+  }
+  onIdle(fn) {
+    this.map.on('moveend', fn);
   }
   addPin(pos, html, onClick) {
     const L = window.L;
@@ -172,6 +214,20 @@ class KakaoMap {
   clear() {
     this.markers.forEach((m) => m.setMap(null));
     this.markers = [];
+  }
+  removePin(m) {
+    m.setMap(null);
+    this.markers = this.markers.filter((x) => x !== m);
+  }
+  getView() {
+    const b = this.map.getBounds();
+    const sw = b.getSouthWest();
+    const ne = b.getNorthEast();
+    const c = this.map.getCenter();
+    return { level: this.map.getLevel(), center: [c.getLat(), c.getLng()], sw: [sw.getLat(), sw.getLng()], ne: [ne.getLat(), ne.getLng()] };
+  }
+  onIdle(fn) {
+    this.k.event.addListener(this.map, 'idle', fn);
   }
   addPin(pos, html, onClick) {
     const node = document.createElement('div');

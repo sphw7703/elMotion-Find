@@ -1,4 +1,4 @@
-// 로컬 저장소 (북마크 · 폴더 · 히스토리 · 알림 · 프로필 · 설정 · 레벨)
+// 로컬 저장소 (북마크 · 폴더 · 히스토리 · 알림 · 프로필 · 설정)
 import { todayStr } from './util.js';
 
 const KEY = 'elmotionfind.';
@@ -20,42 +20,15 @@ function write(name, value) {
 }
 export const onChange = (fn) => listeners.add(fn);
 
-/* ---------- 레벨 ---------- */
-export const LEVELS = [
-  { lv: 1, name: '새내기', days: 0, bookmarks: 10, folders: 2, notify: 3 },
-  { lv: 2, name: '탐험가', days: 3, bookmarks: 20, folders: 4, notify: 5 },
-  { lv: 3, name: '단골', days: 14, bookmarks: 40, folders: 6, notify: 10 },
-  { lv: 4, name: '전문가', days: 30, bookmarks: 80, folders: 10, notify: 20 },
-  { lv: 5, name: '고공행진', days: 90, bookmarks: 150, folders: 20, notify: 40 },
-];
+/* ---------- 한도 · 프로필 (출석/레벨 없음) ---------- */
+export const LIMITS = { bookmarks: 150, folders: 20, notify: 40 };
+export const limits = () => LIMITS;
 
 export function getProfile() {
-  return read('profile', { nickname: '', attendance: [], level: 1, createdAt: Date.now() });
+  return read('profile', { nickname: '', createdAt: Date.now() });
 }
 export function setProfile(p) {
   write('profile', p);
-}
-export function levelOf(days) {
-  let cur = LEVELS[0];
-  for (const l of LEVELS) if (days >= l.days) cur = l;
-  return cur;
-}
-export function currentLevel() {
-  return levelOf(getProfile().attendance.length);
-}
-export const limits = () => currentLevel();
-
-// 하루 한 번 출석 기록 → 레벨 변화 반환
-export function syncAttendance() {
-  const p = getProfile();
-  const today = todayStr();
-  if (p.attendance.includes(today)) return null;
-  const before = levelOf(p.attendance.length).lv;
-  p.attendance = [...p.attendance, today].slice(-400);
-  const after = levelOf(p.attendance.length).lv;
-  p.level = after;
-  setProfile(p);
-  return after > before ? { from: before, to: after } : null;
 }
 
 /* ---------- 설정 ---------- */
@@ -82,7 +55,7 @@ export const isBookmarked = (no) => getBookmarks().some((b) => b.no === no);
 
 export function addFolder(name) {
   const folders = getFolders();
-  if (folders.length >= limits().folders) throw new LimitError(`현재 레벨에서는 폴더를 최대 ${limits().folders}개까지 만들 수 있습니다.`);
+  if (folders.length >= limits().folders) throw new LimitError(`폴더를 최대 ${limits().folders}개까지 만들 수 있습니다.`);
   const f = { id: 'f' + Date.now().toString(36), name: name.trim() };
   write('folders', [...folders, f]);
   return f;
@@ -98,7 +71,7 @@ export function deleteFolder(id) {
 export function addBookmark(e, folderId = null) {
   const list = getBookmarks();
   if (list.some((b) => b.no === e.elevatorNo)) return;
-  if (list.length >= limits().bookmarks) throw new LimitError(`현재 레벨에서는 북마크를 최대 ${limits().bookmarks}개까지 등록할 수 있습니다.`);
+  if (list.length >= limits().bookmarks) throw new LimitError(`북마크를 최대 ${limits().bookmarks}개까지 등록할 수 있습니다.`);
   const slim = {
     elevatorNo: e.elevatorNo, buldNm: e.buldNm, address1: e.address1, address2: e.address2,
     elvtrAsignNo: e.elvtrAsignNo, installationPlace: e.installationPlace, buldMgtNo1: e.buldMgtNo1, buldMgtNo2: e.buldMgtNo2,
@@ -115,7 +88,7 @@ export function updateBookmark(no, patch) {
 export function setNotify(no, on) {
   if (on) {
     const n = getBookmarks().filter((b) => b.notify).length;
-    if (n >= limits().notify) throw new LimitError(`현재 레벨에서는 변동 알림을 최대 ${limits().notify}개까지 설정할 수 있습니다. (현재 ${n}/${limits().notify}개 활성화)`);
+    if (n >= limits().notify) throw new LimitError(`변동 알림을 최대 ${limits().notify}개까지 설정할 수 있습니다. (현재 ${n}/${limits().notify}개 활성화)`);
   }
   updateBookmark(no, { notify: on });
 }

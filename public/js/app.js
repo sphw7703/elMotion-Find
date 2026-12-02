@@ -4,7 +4,8 @@ import {
   statusClass, mfrShort, mfrClass, isReplaced, year, groupByBuilding, buildingKey, parseAddress, matchRoad,
   normSido, SIDO_LIST, fmtDateTime, parseSection,
 } from './util.js';
-import { createMap, geocode, provider as mapProvider } from './map.js';
+import { createMap, geocode, peekGeo, regionOf, provider as mapProvider } from './map.js';
+import { ensureArea, waitChange, dongOf, roadOf } from './areas.js';
 
 /* =====================================================================
    아이콘
@@ -100,8 +101,8 @@ const emptyFilters = () => ({ mfr: [], model: [], div: [], kind: [], form: [], s
 const tabState = () => ({ status: 'idle', items: [], total: 0, error: '', progress: null, view: 'list', filters: emptyFilters(), shown: 20, note: '', abort: null, form: {} });
 const state = {
   page: 'search', // search | map | saved | settings
-  sub: 'name', // 검색 하위 탭: num | name | addr
-  tab: 'name', // 현재 검색 모드 (지도 페이지에서는 'map')
+  sub: 'num', // 검색 하위 탭: num | name | addr (홈 = 승강기 번호 검색)
+  tab: 'num', // 현재 검색 모드 (지도 페이지에서는 'map')
   tabs: { num: tabState(), name: tabState(), addr: tabState(), map: tabState() },
 };
 const T = () => state.tabs[state.tab];
@@ -132,9 +133,11 @@ function openSheet({ title, sub = '', body = '', footer = '', small = false, onM
     </section>`;
   const close = () => {
     const i = sheets.indexOf(api_);
-    if (i >= 0) sheets.splice(i, 1);
+    if (i < 0) return;
+    sheets.splice(i, 1);
     back.remove();
     onClose?.();
+    syncSheetHistory();
   };
   const api_ = {
     el: back.querySelector('.sheet'),
@@ -149,9 +152,41 @@ function openSheet({ title, sub = '', body = '', footer = '', small = false, onM
   });
   sheetRoot.appendChild(back);
   sheets.push(api_);
+  syncSheetHistory();
   onMount?.(api_);
   return api_;
 }
+
+// 휴대폰 '뒤로 가기'로 앱이 닫히지 않고 팝업 → 이전 화면 순서로 되돌아가도록 history 와 맞춤
+// history.state = { page, sub, d: 열려 있는 팝업 수 }
+let popping = false;
+const histState = () => ({ page: state.page, sub: state.sub, d: sheets.length });
+const hashOf = () => `#${state.page === 'search' ? state.sub : state.page}`;
+function syncSheetHistory() {
+  if (popping) return;
+  const cur = history.state?.d ?? 0;
+  const want = sheets.length;
+  try {
+    if (want > cur) history.pushState(histState(), '', location.hash);
+    else if (want < cur) {
+      // 같은 순간에 다른 팝업이 이어서 열릴 수 있어 한 박자 늦춰서 되돌림
+      setTimeout(() => {
+        const c = history.state?.d ?? 0;
+        if (sheets.length < c) history.go(sheets.length - c);
+      }, 0);
+    }
+  } catch {}
+}
+window.addEventListener('popstate', (e) => {
+  const st = e.state || { page: state.page, sub: state.sub, d: 0 };
+  popping = true;
+  try {
+    while (sheets.length > (st.d || 0)) sheets[sheets.length - 1].close();
+  } finally {
+    popping = false;
+  }
+  if (st.page && (st.page !== state.page || (st.page === 'search' && st.sub && st.sub !== state.sub))) applyPage(st.page, st.sub);
+});
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && sheets.length) sheets[sheets.length - 1].close();
 });
@@ -215,8 +250,7 @@ function removeChip(f, k, v) {
   else f[k] = '';
 }
 
-function openFilterSheet() {
-  const t = T();
+function openFilterSheet(t = T(), onApply = renderResults) {
   const f = structuredClone(t.filters);
   const facets = {};
   const add = (k, v) => {
@@ -241,7 +275,7 @@ function openFilterSheet() {
   };
   const sh = openSheet({
     title: '필터 검색 옵션',
-    sub: `결과 ${t.items.length.toLocaleString()}건 대상`,
+    sub: `${t === mapTab ? '지금 지도 화면의 ' : '결과 '}${t.items.length.toLocaleString()}건 대상`,
     body: `
       <input class="input" id="f-q" placeholder="제조사 또는 모델명, 건물명 빠른 검색..." value="${esc(f.q)}" />
       <div class="switch"><span>에스컬레이터 · 무빙워크 숨김</span><button class="toggle ${f.hideEsc ? 'on' : ''}" id="f-esc" aria-label="에스컬레이터 숨김"></button></div>
@@ -291,14 +325,14 @@ function openFilterSheet() {
       t.filters = emptyFilters();
       t.shown = 20;
       sh.close();
-      renderResults();
+      onApply();
     }
     if (e.target.closest('#f-apply')) {
       readInputs();
       t.filters = f;
       t.shown = 20;
       sh.close();
-      renderResults();
+      onApply();
     }
   });
   sh.el.addEventListener('input', preview);
@@ -476,18 +510,24 @@ function render() {
   renderResults();
 }
 
-function go(page, sub) {
+function applyPage(page, sub) {
   if (state.page === 'search') readForm();
   if (sub) state.sub = sub;
   state.page = page;
   state.tab = page === 'map' ? 'map' : state.sub;
+  mapTab.token++;
   mapTab.map = null;
   resultMap = null;
-  try {
-    history.replaceState(null, '', `#${page === 'search' ? state.sub : page}`);
-  } catch {}
   render();
   window.scrollTo({ top: 0 });
+}
+
+function go(page, sub) {
+  sheets.slice().forEach((sh) => sh.close());
+  applyPage(page, sub);
+  try {
+    history.pushState(histState(), '', hashOf());
+  } catch {}
 }
 
 function bindForm() {
@@ -742,9 +782,9 @@ function modelBuckets(g) {
     .sort((a, b) => b.count - a.count || a.model.localeCompare(b.model));
 }
 
-function pinHtml(g) {
+function pinHtml(g, maxPills = MAX_PILLS) {
   const buckets = modelBuckets(g);
-  const shown = buckets.slice(0, MAX_PILLS);
+  const shown = buckets.slice(0, maxPills);
   const showBm = S.getSettings().showBookmarkMarks;
   const pills = shown
     .map(
@@ -851,71 +891,316 @@ function openBuildingSheet(g, model = '') {
   });
 }
 
-// ----- 지도 검색 탭 -----
-const mapTab = { map: null, abort: null, groups: [], q: '', full: false, tracking: false };
+// ----- 지도 탭 (검색 없이도 화면 범위의 승강기를 자동 표시) -----
+// 축척 단계(카카오맵 레벨): 4 ≈ 100m. 이 단계 이하에서는 화면 안의 모든 건물을 표시하고,
+// 멀어질수록 격자 칸마다 승강기가 가장 많은 건물 하나만 남겨 표시 수를 줄입니다.
+const LOD = (level) => {
+  if (level <= 4) return { cols: 0, pills: MAX_PILLS, cap: Infinity, dong: true };
+  if (level === 5) return { cols: 7, pills: 3, cap: 500, dong: true };
+  if (level === 6) return { cols: 5, pills: 2, cap: 160, dong: true };
+  if (level === 7) return { cols: 4, pills: 1, cap: 70, dong: false };
+  if (level === 8) return { cols: 3, pills: 1, cap: 60, dong: false };
+  return { cols: 2, pills: 1, cap: 50, dong: false };
+};
+const FAR_HINT = '지도를 100m 축척까지 확대하면 모든 건물의 승강기가 표시돼요.';
+const DEFAULT_VIEW = { center: [37.5665, 126.978], level: 5 };
+const SEARCH_PLACEHOLDER = '건물명(예: 관보빌딩) · 주소(예: 성남시 분당구 성남대로916번길) · 승강기번호로 검색하면 지도에 표시됩니다.';
+
+const mapTab = {
+  map: null, q: '', groups: [], // groups: 검색 결과로 고정 표시되는 건물
+  filters: emptyFilters(), items: [], shown: 20, // items: 지금 화면 안의 승강기(필터 대상)
+  token: 0, areas: [], layer: new Map(), regionCache: new Map(), idleTimer: null, busy: false,
+};
+const roadPos = new Map(); // 도로 이름 → 대표 좌표 (같은 도로의 건물은 가깝다는 점으로 지오코딩 순서를 정함)
+
+const distSq = (a, b) => (a[0] - b[0]) ** 2 + ((a[1] - b[1]) * 0.8) ** 2;
+const mapStatus = (msg) => {
+  const el = document.getElementById('map-status');
+  if (!el) return;
+  el.hidden = !msg;
+  el.textContent = msg || '';
+};
+
 function renderMapTab() {
+  mapTab.token++;
+  mapTab.layer = new Map();
+  mapTab.areas = [];
+  const nChips = activeFilterChips(mapTab.filters).length;
   main.innerHTML = `
     <div class="map-wrap page" id="map-wrap">
       <div class="map-canvas" id="map-canvas"></div>
       <form class="map-search glass" id="map-form">
-        <input class="input" id="map-q" placeholder="건물명, 주소, 승강기번호" value="${esc(mapTab.q)}" autocomplete="off"/>
+        <textarea class="input" id="map-q" rows="3" placeholder="${esc(SEARCH_PLACEHOLDER)}" autocomplete="off" enterkeyhint="search">${esc(mapTab.q)}</textarea>
         <button class="btn-primary" type="submit">검색</button>
       </form>
       <div class="map-status glass" id="map-status" hidden></div>
-      <button class="map-list-btn glass" id="map-list" ${mapTab.groups.length ? '' : 'hidden'}>${I.list}<span>목록 ${mapTab.groups.length}곳</span></button>
+      <button class="map-filter-btn glass ${nChips ? 'on' : ''}" id="map-filter">${I.filter}<span>필터${nChips ? ` ${nChips}` : ''}</span></button>
       <div class="map-ctrl">
         <button id="map-me" aria-label="현재 위치">${I.locate}</button>
       </div>
-      ${mapTab.groups.length ? '' : `<div class="map-note glass">건물명(예: 관보빌딩) · 주소(예: 성남시 분당구 성남대로916번길) · 승강기번호로 검색하면 지도에 표시됩니다.${mapProvider === 'osm' ? '<br/>현재 OpenStreetMap 모드입니다. 카카오맵 키를 설정하면 위치 정확도가 높아집니다.' : ''}</div>`}
     </div>`;
   (async () => {
     try {
-      mapTab.map = await createMap(document.getElementById('map-canvas'));
-      if (mapTab.groups.length) {
-        const pos = mapTab.groups.filter((g) => g.pos);
-        pos.forEach((g) => mapTab.map.addPin(g.pos, pinHtml(g), (ev) => openBuildingSheet(g, modelFromEvent(ev))));
-        mapTab.map.fit(pos.map((g) => g.pos));
-      }
+      const saved = S.getMeta('mapView', null);
+      const start = saved?.center ? saved : DEFAULT_VIEW;
+      const map = await createMap(document.getElementById('map-canvas'), start);
+      mapTab.map = map;
+      map.onIdle(() => {
+        clearTimeout(mapTab.idleTimer);
+        mapTab.idleTimer = setTimeout(onViewChange, 350);
+      });
+      onViewChange();
+      if (!saved?.center) startAtMyPlace(map);
     } catch (e) {
-      document.getElementById('map-canvas').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+      const c = document.getElementById('map-canvas');
+      if (c) c.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
     }
   })();
-  document.getElementById('map-form').addEventListener('submit', (e) => {
+  const form = document.getElementById('map-form');
+  const input = document.getElementById('map-q');
+  form.addEventListener('submit', (e) => {
     e.preventDefault();
-    mapSearch(document.getElementById('map-q').value.trim());
+    mapSearch(input.value.trim());
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
   });
   document.getElementById('map-me').onclick = locateMe;
-  document.getElementById('map-list').onclick = () => {
-    const sh = openSheet({
-      title: '검색 결과 목록',
-      sub: `건물 ${mapTab.groups.length}곳`,
-      body: `<div class="list">${mapTab.groups
-        .map((g, i) => `<button class="li" data-i="${i}"><span class="ic">${I.building}</span><span class="grow"><b>${esc(g.buldNm || '건물명 없음')}</b><small>${esc(g.address1)}</small></span><span class="tag">${g.items.length}대</span></button>`)
-        .join('')}</div>`,
+  document.getElementById('map-filter').onclick = () =>
+    openFilterSheet(mapTab, () => {
+      renderMapFilterBtn();
+      refreshPins();
     });
-    sh.el.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-i]');
-      if (!b) return;
-      const g = mapTab.groups[Number(b.dataset.i)];
-      sh.close();
-      if (g.pos) mapTab.map?.panTo(g.pos);
-      openBuildingSheet(g);
-    });
-  };
 }
 
-async function mapSearch(q) {
-  if (!q) return toast('검색어를 입력해 주세요.');
-  mapTab.q = q;
-  mapTab.abort?.abort();
-  const ac = new AbortController();
-  mapTab.abort = ac;
-  const status = document.getElementById('map-status');
-  const setS = (m) => {
-    status.hidden = !m;
-    status.textContent = m;
+function renderMapFilterBtn() {
+  const b = document.getElementById('map-filter');
+  if (!b) return;
+  const n = activeFilterChips(mapTab.filters).length;
+  b.classList.toggle('on', n > 0);
+  b.querySelector('span').textContent = `필터${n ? ` ${n}` : ''}`;
+}
+
+// 처음 열었을 때 위치 권한이 이미 허용돼 있으면 내 주변으로 이동
+async function startAtMyPlace(map) {
+  try {
+    const perm = await navigator.permissions?.query({ name: 'geolocation' });
+    if (perm?.state !== 'granted') return;
+    navigator.geolocation.getCurrentPosition((p) => {
+      if (mapTab.map !== map) return;
+      const pos = [p.coords.latitude, p.coords.longitude];
+      map.setMe(pos);
+      map.panTo(pos, mapProvider === 'kakao' ? 4 : 16);
+    });
+  } catch {}
+}
+
+async function regionsFor(view) {
+  const [[s0, s1], [n0, n1]] = [view.sw, view.ne];
+  const fine = view.level <= 6;
+  const xs = fine ? [0.04, 0.5, 0.96] : [0.1, 0.9];
+  const pts = [view.center];
+  for (const fy of fine ? [0.04, 0.5, 0.96] : [0.1, 0.9]) for (const fx of xs) pts.push([s0 + (n0 - s0) * fy, s1 + (n1 - s1) * fx]);
+  const sg = new Map();
+  const dongs = new Set();
+  await Promise.all(
+    pts.map(async (pt) => {
+      const ck = `${pt[0].toFixed(3)},${pt[1].toFixed(3)}`;
+      let r = mapTab.regionCache.get(ck);
+      if (r === undefined) {
+        r = await regionOf(pt[0], pt[1]).catch(() => null);
+        mapTab.regionCache.set(ck, r);
+      }
+      if (!r) return;
+      const k = `${r.sido}|${r.sigungu}`;
+      if (!sg.has(k)) sg.set(k, { sido: r.sido, sigungu: r.sigungu });
+      if (r.dong) dongs.add(r.dong);
+      if (r.dong2) dongs.add(r.dong2);
+    }),
+  );
+  return { sigungus: [...sg.values()].slice(0, 3), dongs };
+}
+
+async function onViewChange() {
+  const map = mapTab.map;
+  if (!map) return;
+  const my = ++mapTab.token;
+  const view = map.getView();
+  S.setMeta('mapView', { center: view.center, level: view.level });
+  refreshPins();
+  if (mapProvider !== 'kakao') return;
+  const lod = LOD(view.level);
+  mapStatus('주변 승강기 확인 중...');
+  let regions;
+  try {
+    regions = await regionsFor(view);
+  } catch {
+    regions = { sigungus: [], dongs: new Set() };
+  }
+  if (mapTab.token !== my) return;
+  if (!regions.sigungus.length) return mapStatus(view.level > 4 ? FAR_HINT : '');
+  mapTab.areas = regions.sigungus.map((r) => ensureArea(r.sido, r.sigungu));
+  const tried = new Set();
+  let budget = lod.cap;
+  const cx = view.center;
+  // 같은 도로에서 이미 좌표를 아는 건물을 기준으로 가까운 순서로 처리
+  const dongOk = (g) => !lod.dong || !regions.dongs.size || !dongOf(g) || regions.dongs.has(dongOf(g));
+  while (mapTab.token === my) {
+    const unknown = [];
+    for (const a of mapTab.areas) {
+      for (const g of a.groups) {
+        const p = peekGeo(g.address1);
+        if (p) roadPos.set(roadOf(g), p);
+        else if (p === undefined && !tried.has(g.key) && dongOk(g)) unknown.push(g);
+      }
+    }
+    let queue;
+    if (lod.dong) {
+      const seenRoad = new Set();
+      const samples = [];
+      const known = [];
+      for (const g of unknown) {
+        const rp = roadPos.get(roadOf(g));
+        if (rp) known.push([distSq(rp, cx), g]);
+        else if (!seenRoad.has(roadOf(g))) {
+          seenRoad.add(roadOf(g));
+          samples.push(g);
+        }
+      }
+      known.sort((a, b) => a[0] - b[0]);
+      queue = [...samples, ...known.map((x) => x[1])];
+    } else {
+      queue = unknown.sort((a, b) => b.items.length - a.items.length);
+    }
+    queue = queue.slice(0, Math.max(0, budget));
+    if (queue.length) {
+      const batch = queue.slice(0, 8);
+      budget -= batch.length;
+      await Promise.all(
+        batch.map(async (g) => {
+          tried.add(g.key);
+          try {
+            const pos = await geocode(g.address1);
+            if (pos) roadPos.set(roadOf(g), pos);
+          } catch {}
+        }),
+      );
+      if (mapTab.token !== my) return;
+      refreshPins();
+      const loading = mapTab.areas.some((a) => a.status === 'loading');
+      mapStatus(`주변 승강기 위치 확인 중... (${Math.max(queue.length - batch.length, 0)}곳 남음${loading ? ' · 목록 수집 중' : ''})`);
+      continue;
+    }
+    const loadingArea = mapTab.areas.find((a) => a.status === 'loading');
+    if (loadingArea) {
+      const a = loadingArea;
+      mapStatus(`승강기 목록 수집 중... (${a.done}/${a.pages || '?'})`);
+      await Promise.race(mapTab.areas.filter((x) => x.status === 'loading').map((x) => waitChange(x)));
+      continue;
+    }
+    break;
+  }
+  if (mapTab.token !== my) return;
+  refreshPins();
+  const failed = mapTab.areas.find((a) => a.status === 'error');
+  if (failed && !mapTab.areas.some((a) => a.groups.length)) mapStatus(`승강기 정보를 불러오지 못했습니다. (${failed.error})`);
+  else mapStatus(view.level > 4 ? FAR_HINT : '');
+}
+
+// 지금 화면(범위)에 보일 건물을 골라 지도에 그림. 이미 그려진 핀은 그대로 둠.
+function refreshPins(force = false) {
+  const map = mapTab.map;
+  if (!map) return;
+  const view = map.getView();
+  const lod = LOD(view.level);
+  const f = mapTab.filters;
+  const filtering = activeFilterChips(f).length > 0;
+  const padLat = (view.ne[0] - view.sw[0]) * 0.08;
+  const padLng = (view.ne[1] - view.sw[1]) * 0.08;
+  const inView = (p) => p[0] >= view.sw[0] - padLat && p[0] <= view.ne[0] + padLat && p[1] >= view.sw[1] - padLng && p[1] <= view.ne[1] + padLng;
+  const cands = [];
+  const seen = new Set();
+  const visibleItems = [];
+  const consider = (g, pos, always) => {
+    if (seen.has(g.key)) return;
+    seen.add(g.key);
+    visibleItems.push(...g.items);
+    const items = filtering ? applyFilters(g.items, f) : g.items;
+    if (items.length) cands.push({ g, items, pos, always });
   };
-  setS('검색 중...');
+  for (const g of mapTab.groups) if (g.pos) consider(g, g.pos, true);
+  for (const a of mapTab.areas) {
+    for (const g of a.groups) {
+      const pos = peekGeo(g.address1);
+      if (pos && inView(pos)) consider(g, pos, false);
+    }
+  }
+  mapTab.items = visibleItems;
+
+  // 축척에 따른 표시 수 조절: 격자 칸마다 승강기가 가장 많은 건물 하나
+  let chosen = cands;
+  if (lod.cols) {
+    const cellW = (view.ne[1] - view.sw[1]) / lod.cols || 1;
+    const rows = Math.max(1, Math.round((lod.cols * (view.ne[0] - view.sw[0])) / (view.ne[1] - view.sw[1] || 1)));
+    const cellH = (view.ne[0] - view.sw[0]) / rows || 1;
+    const best = new Map();
+    chosen = [];
+    for (const c of cands) {
+      if (c.always) {
+        chosen.push(c);
+        continue;
+      }
+      const k = `${Math.floor((c.pos[1] - view.sw[1]) / cellW)}:${Math.floor((c.pos[0] - view.sw[0]) / cellH)}`;
+      const cur = best.get(k);
+      if (!cur || c.items.length > cur.items.length || (c.items.length === cur.items.length && c.g.key < cur.g.key)) best.set(k, c);
+    }
+    chosen.push(...best.values());
+  }
+
+  const want = new Map();
+  for (const c of chosen) {
+    const first = c.items[0]?.elevatorNo || '';
+    want.set(c.g.key, { ...c, sig: `${lod.pills}|${c.items.length}|${first}` });
+  }
+  if (force) {
+    mapTab.layer.forEach((v) => map.removePin(v.h));
+    mapTab.layer.clear();
+  }
+  for (const [k, v] of mapTab.layer) {
+    const w = want.get(k);
+    if (!w || w.sig !== v.sig) {
+      map.removePin(v.h);
+      mapTab.layer.delete(k);
+    }
+  }
+  for (const [k, w] of want) {
+    if (mapTab.layer.has(k)) continue;
+    const shell = { ...w.g, items: w.items };
+    const h = map.addPin(w.pos, pinHtml(shell, lod.pills), (ev) => openBuildingSheet(w.g, modelFromEvent(ev)));
+    mapTab.layer.set(k, { h, sig: w.sig });
+  }
+}
+S.onChange((name) => {
+  if (String(name).startsWith('meta.') || !mapTab.map) return;
+  clearTimeout(mapTab.rebuild);
+  mapTab.rebuild = setTimeout(() => refreshPins(true), 100);
+});
+
+async function mapSearch(q) {
+  if (!q) {
+    mapTab.q = '';
+    mapTab.groups = [];
+    refreshPins();
+    return toast('검색 결과를 지웠어요.');
+  }
+  mapTab.q = q;
+  mapTab.searchAbort?.abort();
+  const ac = new AbortController();
+  mapTab.searchAbort = ac;
+  mapStatus('검색 중...');
   try {
     let items = [];
     const d = digits(q);
@@ -927,28 +1212,45 @@ async function mapSearch(q) {
       if (a.sigungu) {
         const r = await collectList({ sido: a.sido, sigungu: a.sigungu }, {
           filter: (e) => matchRoad(e.address1, a.road),
-          onProgress: (x, n) => setS(`정보 수집 중... (${x}/${n})`),
+          onProgress: (x, n) => mapStatus(`정보 수집 중... (${x}/${n})`),
           signal: ac.signal,
           maxPages: 20,
         });
         items = r.items;
       } else {
-        const r = await collectList({ name: q }, { onProgress: (x, n) => setS(`정보 수집 중... (${x}/${n})`), signal: ac.signal, maxPages: 4 });
+        const r = await collectList({ name: q }, { onProgress: (x, n) => mapStatus(`정보 수집 중... (${x}/${n})`), signal: ac.signal, maxPages: 4 });
         items = r.items;
       }
     }
     S.pushSearch({ tab: 'map', form: { q }, label: q });
-    mapTab.groups = groupByBuilding(items);
-    if (!items.length) {
-      setS('검색 결과가 없습니다.');
-      return;
-    }
-    renderMapTab();
-    await new Promise((r) => setTimeout(r, 50));
+    if (!items.length) return mapStatus('검색 결과가 없습니다.');
     while (!mapTab.map) await new Promise((r) => setTimeout(r, 100));
-    await plotGroups(mapTab.map, mapTab.groups, { statusEl: document.getElementById('map-status'), signal: ac.signal });
+    const groups = groupByBuilding(items).slice(0, 300);
+    mapTab.groups = groups;
+    let done = 0;
+    let idx = 0;
+    const worker = async () => {
+      while (idx < groups.length) {
+        const g = groups[idx++];
+        if (ac.signal.aborted) return;
+        try {
+          g.pos = await geocode(g.address1, ac.signal);
+        } catch {}
+        done++;
+        if (done % 8 === 0) mapStatus(`지도 갱신 중... (${done}/${groups.length})`);
+      }
+    };
+    await Promise.all(Array.from({ length: mapProvider === 'kakao' ? 5 : 1 }, worker));
+    if (ac.signal.aborted) return;
+    const located = groups.filter((g) => g.pos);
+    mapTab.groups = located;
+    refreshPins(true);
+    if (located.length) mapTab.map.fit(located.map((g) => g.pos));
+    const miss = groups.length - located.length;
+    mapStatus(miss ? `주소가 대응되지 않는 건물 ${miss}곳은 표시하지 못했습니다.` : '');
+    if (miss) setTimeout(() => mapStatus(''), 5000);
   } catch (e) {
-    if (e.name !== 'AbortError') setS(e.message || '검색 요청에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+    if (e.name !== 'AbortError') mapStatus(e.message || '검색 요청에 실패했습니다. 잠시 후 다시 시도해 주세요.');
   }
 }
 
@@ -1237,9 +1539,7 @@ function openProfile() {
   const sh = openSheet({ title: '프로필', body: '' });
   const draw = () => {
     const p = S.getProfile();
-    const days = p.attendance.length;
-    const lv = S.levelOf(days);
-    const next = S.LEVELS.find((l) => l.lv === lv.lv + 1);
+    const lim = S.limits();
     const bms = S.getBookmarks();
     const name = p.nickname || 'Elmotion 사용자';
     sh.setBody(`
@@ -1247,22 +1547,14 @@ function openProfile() {
         <div class="avatar">${esc(name.slice(0, 1))}</div>
         <div style="flex:1;min-width:0">
           <div style="display:flex;align-items:center;gap:8px"><b style="font-size:18px">${esc(name)}</b><button class="mini-btn" data-a="nick" aria-label="닉네임 수정">${I.edit}</button></div>
-          <div style="display:flex;gap:6px;align-items:center;margin-top:4px"><span class="lv">LV ${lv.lv}. ${esc(lv.name)}</span><small style="color:var(--text-3)">출석 ${days}일</small></div>
-          ${next ? `<small style="color:var(--text-3)">다음 레벨까지 ${next.days - days}일 남음</small>` : '<small style="color:var(--text-3)">최고 레벨입니다!</small>'}
         </div>
       </div>
-      ${next ? `<div class="bar"><i style="width:${Math.round(((days - lv.days) / (next.days - lv.days)) * 100)}%"></i></div>` : ''}
       <div class="stats">
-        <div class="stat"><b>${bms.length}<small style="font-size:12px;color:var(--text-3)">/${lv.bookmarks}</small></b><span>북마크</span></div>
-        <div class="stat"><b>${S.getFolders().length}<small style="font-size:12px;color:var(--text-3)">/${lv.folders}</small></b><span>폴더</span></div>
-        <div class="stat"><b>${bms.filter((b) => b.notify).length}<small style="font-size:12px;color:var(--text-3)">/${lv.notify}</small></b><span>변동 알림</span></div>
+        <div class="stat"><b>${bms.length}<small style="font-size:12px;color:var(--text-3)">/${lim.bookmarks}</small></b><span>북마크</span></div>
+        <div class="stat"><b>${S.getFolders().length}<small style="font-size:12px;color:var(--text-3)">/${lim.folders}</small></b><span>폴더</span></div>
+        <div class="stat"><b>${bms.filter((b) => b.notify).length}<small style="font-size:12px;color:var(--text-3)">/${lim.notify}</small></b><span>변동 알림</span></div>
       </div>
-      <div class="section"><h4>${I.info}레벨 안내</h4>
-        <table class="levels"><tr><th>레벨</th><th>조건</th><th>북마크</th><th>폴더</th><th>알림</th></tr>
-        ${S.LEVELS.map((l) => `<tr class="${l.lv === lv.lv ? 'cur' : ''}"><td>LV ${l.lv} ${esc(l.name)}</td><td>${l.days ? `출석 ${l.days}일` : '시작'}</td><td>${l.bookmarks}</td><td>${l.folders}</td><td>${l.notify}</td></tr>`).join('')}
-        </table>
-        <p class="hint">하루에 한 번 앱을 열면 출석으로 기록됩니다. 모든 데이터는 이 기기의 브라우저에만 저장됩니다.</p>
-      </div>
+      <p class="hint">모든 데이터는 이 기기의 브라우저에만 저장됩니다.</p>
       <button class="btn danger" data-a="reset" style="align-self:flex-start">${I.trash}이 기기의 모든 데이터 삭제</button>`);
   };
   draw();
@@ -1275,9 +1567,8 @@ function openProfile() {
         draw();
       }
     }
-    if (a === 'reset' && confirmDialog('북마크, 폴더, 히스토리, 알림, 출석 기록이 모두 삭제됩니다. 계속하시겠습니까?')) {
+    if (a === 'reset' && confirmDialog('북마크, 폴더, 히스토리, 알림 기록이 모두 삭제됩니다. 계속하시겠습니까?')) {
       S.resetAll();
-      S.syncAttendance();
       applyTheme();
       draw();
       updateBell();
@@ -1356,9 +1647,6 @@ function renderSaved() {
 function renderSettings() {
   const st = S.getSettings();
   const p = S.getProfile();
-  const days = p.attendance.length;
-  const lv = S.levelOf(days);
-  const next = S.LEVELS.find((l) => l.lv === lv.lv + 1);
   const name = p.nickname || 'Elmotion 사용자';
   const themes = [['light', '라이트', 'l'], ['dark', '다크', 'd'], ['system', '시스템', 's']];
   main.innerHTML = `${headHtml()}
@@ -1369,9 +1657,8 @@ function renderSettings() {
     </section>
     <section class="set-card card">
       <div class="set-row"><div style="display:flex;gap:14px;align-items:center;min-width:0"><div class="avatar">${esc(name.slice(0, 1))}</div>
-        <div class="tx"><b style="font-size:18px">${esc(name)}</b><span class="lv-line"><span class="lv">LV ${lv.lv}. ${esc(lv.name)}</span><em>출석 ${days}일</em></span></div></div>
+        <div class="tx"><b style="font-size:18px">${esc(name)}</b><span class="hint" style="padding:0">북마크 ${S.getBookmarks().length}개 · 폴더 ${S.getFolders().length}개</span></div></div>
         <button class="btn" data-a="profile">프로필</button></div>
-      ${next ? `<div class="bar"><i style="width:${Math.round(((days - lv.days) / (next.days - lv.days)) * 100)}%"></i></div><span class="hint" style="padding:0">다음 레벨까지 ${next.days - days}일 남았어요.</span>` : '<span class="hint" style="padding:0">최고 레벨이에요!</span>'}
     </section>
     <section class="set-card card"><h3>변동 알림</h3>
       <div class="set-row"><div class="tx"><b>기기 알림</b><span>알림을 켠 북마크가 바뀌면 기기 알림도 보내요.</span></div><button class="toggle ${st.deviceNotify ? 'on' : ''}" data-a="device" aria-label="기기 알림"></button></div>
@@ -1464,9 +1751,8 @@ async function mainClick(e) {
         await checkUpdates({ manual: true });
         return render();
       }
-      if (a === 'reset' && confirmDialog('북마크, 폴더, 히스토리, 알림, 출석 기록이 모두 삭제됩니다. 계속하시겠습니까?')) {
+      if (a === 'reset' && confirmDialog('북마크, 폴더, 히스토리, 알림 기록이 모두 삭제됩니다. 계속하시겠습니까?')) {
         S.resetAll();
-        S.syncAttendance();
         applyTheme();
         updateBell();
         toast('모든 데이터를 삭제했습니다.');
@@ -1616,19 +1902,6 @@ function applyTheme() {
 }
 mq.addEventListener?.('change', applyTheme);
 
-function showLevelUp({ from, to }) {
-  const a = S.LEVELS[from - 1];
-  const b = S.LEVELS[to - 1];
-  const row = (label, x, y) => `<tr><td>${label}</td><td>${x}개 → <b style="color:var(--accent)">${y}개</b></td></tr>`;
-  openSheet({
-    title: '레벨이 승급되었습니다',
-    small: true,
-    body: `<div class="celebrate"><div class="big">🎉</div><b style="font-size:18px">축하합니다! LV ${to}. ${esc(b.name)}</b>
-      <table class="levels"><tr><th colspan="2">적용 한도 안내</th></tr>${row('북마크', a.bookmarks, b.bookmarks)}${row('폴더', a.folders, b.folders)}${row('변동 알림', a.notify, b.notify)}</table></div>`,
-    footer: `<button class="btn-primary" data-close>확인</button>`,
-  });
-}
-
 main.addEventListener('click', mainClick);
 document.getElementById('dock').addEventListener('click', (e) => {
   const b = e.target.closest('[data-page]');
@@ -1646,12 +1919,13 @@ function init() {
     state.page = h;
     state.tab = h === 'map' ? 'map' : state.sub;
   }
+  try {
+    history.replaceState(histState(), '', hashOf());
+  } catch {}
   applyTheme();
   render();
   updateBell();
-  const up = S.syncAttendance();
   if (!S.getSettings().onboarded) openOnboarding();
-  else if (up) setTimeout(() => showLevelUp(up), 600);
   const last = S.getMeta('lastCheck', 0);
   if (Date.now() - last > 6 * 3600 * 1000) setTimeout(() => checkUpdates(), 1500);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
